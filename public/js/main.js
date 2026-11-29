@@ -63,12 +63,6 @@ async function render({ moveFocus = false } = {}) {
   view.setAttribute('aria-busy', 'true');
 
   try {
-    if (state.startupError) {
-      view.append(h('section', { class: 'error-panel', 'aria-label': 'Server unavailable' },
-        h('h2', {}, 'Account service unavailable'), h('p', {}, state.startupError)),
-      ...authView());
-      return;
-    }
     if (!state.me) {
       document.title = TITLE;
       view.append(...authView());
@@ -101,8 +95,7 @@ async function init() {
     state.me = session.user;
     state.csrfToken = session.csrfToken;
     state.setupRequired = session.setupRequired;
-  } catch (error) {
-    state.startupError = errorMessage(error, 'The account service is unavailable. Check the database configuration and reload.');
+  } catch {
     state.setupRequired = false;
   }
   await render();

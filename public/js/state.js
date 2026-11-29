@@ -5,7 +5,6 @@ export const state = {
   me: null,
   csrfToken: null,
   setupRequired: false,
-  startupError: '',
   tab: 'dashboard',
   /** Replaced by main.js; lets any module request a re-render without circular imports. */
   render: async () => {},
