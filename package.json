@@ -4,7 +4,7 @@
   "description": "Server-backed recruitment offer review demo",
   "private": true,
   "engines": {
-    "node": ">=22.5.0"
+    "node": "24.x"
   },
   "scripts": {
     "start": "node server.js",

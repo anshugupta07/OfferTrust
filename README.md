@@ -4,7 +4,7 @@ OfferTrust is a server-backed recruitment-offer review demo. The browser UI is s
 
 ## Run locally
 
-Requirements: Node.js 22.5 or newer (uses the built-in `node:sqlite` module). Install dependencies with `npm install`.
+Requirements: Node.js 24 or newer (uses the built-in `node:sqlite` module). Install dependencies with `npm install`.
 
 1. Run `npm install`.
 2. Run `npm start`.

@@ -5,7 +5,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createApplication } = require('./server.js');
-const vercelHandler = require('./api/index.js');
 
 async function listen(app) {
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -323,6 +322,7 @@ test('Turso-compatible database executes API transactions and returns rows async
     url: process.env.TURSO_DATABASE_URL,
     token: process.env.TURSO_AUTH_TOKEN,
     dbPath: process.env.OFFERTRUST_DB,
+    adminSetupToken: process.env.ADMIN_SETUP_TOKEN,
     vercel: process.env.VERCEL,
   };
   process.env.TURSO_DATABASE_URL = 'file::memory:';
@@ -351,6 +351,7 @@ test('Turso-compatible database executes API transactions and returns rows async
 });
 
 test('Vercel handler reports missing database configuration as a readable 503', async () => {
+  const { default: vercelHandler } = await import('./api/index.mjs');
   const previous = {
     vercel: process.env.VERCEL,
     url: process.env.TURSO_DATABASE_URL,
@@ -362,20 +363,17 @@ test('Vercel handler reports missing database configuration as a readable 503', 
   delete process.env.TURSO_AUTH_TOKEN;
   delete process.env.OFFERTRUST_DB;
 
-  const response = {
-    headers: {},
-    writeHead(status, headers) {
-      this.status = status;
-      this.headers = headers;
-    },
-    end(body) {
-      this.body = body;
-    },
-  };
   try {
-    await vercelHandler({ url: '/api/session', headers: { host: 'offer-trust.vercel.app' } }, response);
-    assert.equal(response.status, 503);
-    assert.match(response.body, /TURSO_DATABASE_URL and TURSO_AUTH_TOKEN/);
+    const result = await vercelHandler.fetch(new Request('https://offer-trust.vercel.app/api/session?__route=%2Fapi%2Fsession'));
+    assert.equal(result.status, 503);
+    assert.match(await result.text(), /TURSO_DATABASE_URL and TURSO_AUTH_TOKEN/);
+
+    process.env.TURSO_DATABASE_URL = 'file::memory:';
+    process.env.TURSO_AUTH_TOKEN = 'local-test-token';
+    process.env.ADMIN_SETUP_TOKEN = 'one-time-setup-token';
+    const workingResult = await vercelHandler.fetch(new Request('https://offer-trust.vercel.app/api/session?__route=%2Fapi%2Fsession'));
+    assert.equal(workingResult.status, 200);
+    assert.equal((await workingResult.json()).setupRequired, true);
   } finally {
     if (previous.vercel === undefined) delete process.env.VERCEL;
     else process.env.VERCEL = previous.vercel;
@@ -385,5 +383,7 @@ test('Vercel handler reports missing database configuration as a readable 503', 
     else process.env.TURSO_AUTH_TOKEN = previous.token;
     if (previous.dbPath === undefined) delete process.env.OFFERTRUST_DB;
     else process.env.OFFERTRUST_DB = previous.dbPath;
+    if (previous.adminSetupToken === undefined) delete process.env.ADMIN_SETUP_TOKEN;
+    else process.env.ADMIN_SETUP_TOKEN = previous.adminSetupToken;
   }
 });
