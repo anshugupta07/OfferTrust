@@ -7,12 +7,6 @@
       "permanent": false
     }
   ],
-  "rewrites": [
-    {
-      "source": "/api/:path*",
-      "destination": "/api/index?__route=/api/:path*"
-    }
-  ],
   "headers": [
     {
       "source": "/(.*)",
@@ -27,10 +21,5 @@
         { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" }
       ]
     }
-  ],
-  "functions": {
-    "api/index.mjs": {
-      "maxDuration": 30
-    }
-  }
+  ]
 }

@@ -1,6 +1,6 @@
 # OfferTrust
 
-OfferTrust is a server-backed recruitment-offer review demo. The browser UI is served by a small Node.js HTTP server; user, offer, report, session, and audit records are stored in SQLite.
+OfferTrust provides a static, frontend-only demo on Vercel and a separate server-backed version for local development. The Vercel site uses fictional sample data and stores no accounts, offers, or reports.
 
 ## Run locally
 
@@ -63,9 +63,7 @@ Skip link, one `h1` per state, landmark regions, labelled controls with `aria-de
 
 ## Deployment limits
 
-This is a demo, not a fully hardened multi-tenant production service. Local development uses a single process and an unencrypted SQLite file; the hosted deployment uses Turso. The audit hash chain is not independently signed. Do not store real candidate records or confidential documents without an appropriate security and privacy review.
-
-On Vercel, in-memory rate limits are scoped to individual function instances and are not a global rate-limiting system.
+The Vercel site is a static preview only. Its navigation is illustrative; it does not support accounts, saving offers, or real candidate data. Local development runs a separate server-backed version using an unencrypted SQLite file. Neither version is a fully hardened multi-tenant production service. Do not store real candidate records or confidential documents without an appropriate security and privacy review.
 
 Before exposing it publicly, use HTTPS, set `NODE_ENV=production` so cookies are `Secure`, set `APP_ORIGIN` to the exact HTTPS origin, protect and back up the database, and add operational monitoring, recovery, and deployment-specific controls. For multiple application instances or larger deployments, use a managed database and a shared session store.
 
@@ -73,11 +71,4 @@ The previous browser-only `localStorage` data is not automatically migrated. It 
 
 ## Deploy on Vercel
 
-Vercel serves the UI from `public/` and routes `/api/*` to a Node.js function. The function uses Turso for persistent SQLite-compatible storage; it does not rely on Vercel's temporary filesystem.
-
-1. Create a Turso database and generate a database auth token. The local SQLite database is not migrated automatically.
-2. Import this repository into Vercel. The included `vercel.json` sets `public/` as the static output directory and enables the API function.
-3. In the Vercel project's environment variables, set `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and a strong, one-time `ADMIN_SETUP_TOKEN`. Add them for Production and redeploy. Do not put these secrets in source control or share them publicly.
-4. Open the Vercel URL and complete the administrator setup using `ADMIN_SETUP_TOKEN`. Remove that environment variable after setup and redeploy.
-
-The database URL and token are required for every deployment. `APP_ORIGIN` is only needed when using a custom domain; set it to that exact HTTPS origin.
+Vercel serves the static files in `public/` and does not deploy an API function or database. Import this repository into Vercel and deploy; no database or environment variables are required. The site shows sample data only. To run the server-backed version locally instead, use `npm start` and follow the administrator setup steps above.
