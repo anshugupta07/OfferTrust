@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { Readable } = require('node:stream');
 const { createApplication } = require('./server.js');
 
 async function listen(app) {
@@ -350,7 +351,7 @@ test('Turso-compatible database executes API transactions and returns rows async
   assert.equal((await app.database.prepare('SELECT COUNT(*) AS count FROM audit').get()).count, 1);
 });
 
-test('Vercel Web handler serves real login setup through Turso', async () => {
+test('Vercel Node handler serves real login setup through Turso', async () => {
   const { default: vercelHandler } = await import('./api/index.mjs');
   const previous = {
     vercel: process.env.VERCEL,
@@ -368,10 +369,34 @@ test('Vercel Web handler serves real login setup through Turso', async () => {
   delete process.env.OFFERTRUST_DB;
 
   try {
-    const request = new Request('https://offer-trust.vercel.app/api/session?__route=%2Fapi%2Fsession');
-    const response = await vercelHandler.fetch(request);
-    assert.equal(response.status, 200);
-    assert.equal((await response.json()).setupRequired, true);
+    const request = Readable.from([]);
+    request.method = 'GET';
+    request.url = '/api/index?__route=%2Fapi%2Fsession';
+    request.headers = { host: 'offer-trust.vercel.app' };
+    request.socket = { remoteAddress: '127.0.0.1', encrypted: true };
+    const response = {
+      headers: {},
+      headersSent: false,
+      statusCode: 200,
+      setHeader(name, value) {
+        this.headers[name] = value;
+      },
+      writeHead(status, headers = {}) {
+        this.statusCode = status;
+        Object.assign(this.headers, headers);
+        this.headersSent = true;
+      },
+      end(body) {
+        this.body = body === undefined ? '' : String(body);
+      },
+      destroy() {
+        this.body = '';
+      },
+    };
+
+    await vercelHandler(request, response);
+    assert.equal(response.statusCode, 200);
+    assert.equal(JSON.parse(response.body).setupRequired, true);
   } finally {
     if (previous.vercel === undefined) delete process.env.VERCEL;
     else process.env.VERCEL = previous.vercel;

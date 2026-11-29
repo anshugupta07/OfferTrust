@@ -1,6 +1,6 @@
 # OfferTrust
 
-OfferTrust provides a static, frontend-only demo on Vercel and a separate server-backed version for local development. The Vercel site uses fictional sample data and stores no accounts, offers, or reports.
+OfferTrust provides a server-backed application on Vercel using a Turso database, and a local development version using SQLite. The Vercel site supports real accounts and stored offers.
 
 ## Run locally
 

@@ -1,6 +1,15 @@
 import { state, say } from './state.js';
 
 const CSRF_EXEMPT = new Set(['/api/login', '/api/register', '/api/setup']);
+const FALLBACK_ERROR = 'The request could not be completed.';
+
+function responseErrorMessage(data) {
+  if (typeof data.error === 'string' && data.error.trim()) return data.error;
+  if (data.error && typeof data.error.message === 'string' && data.error.message.trim()) {
+    return data.error.message;
+  }
+  return FALLBACK_ERROR;
+}
 
 /** JSON request helper. Adds the CSRF header, parses errors and handles expired sessions. */
 export async function request(url, options = {}) {
@@ -30,7 +39,7 @@ export async function request(url, options = {}) {
     say('Your session expired. Sign in again to continue.', true);
     await state.render();
   }
-  if (!response.ok) throw new Error(data.error || 'The request could not be completed.');
+  if (!response.ok) throw new Error(responseErrorMessage(data));
   return data;
 }
 
