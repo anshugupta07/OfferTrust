@@ -352,7 +352,7 @@ test('Turso-compatible database executes API transactions and returns rows async
 });
 
 test('Vercel Node handler serves real login setup through Turso', async () => {
-  const { default: vercelHandler } = await import('./api/index.mjs');
+  const vercelHandler = require('./api/index.js');
   const previous = {
     vercel: process.env.VERCEL,
     url: process.env.TURSO_DATABASE_URL,

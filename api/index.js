@@ -1,10 +1,10 @@
-import { URL } from 'node:url';
-import serverModule from '../server.js';
+'use strict';
 
-const { createApplication } = serverModule;
+const { URL } = require('node:url');
+const { createApplication } = require('../server.js');
 let application;
 
-export default async function handler(req, res) {
+module.exports = async function handler(req, res) {
   try {
     if (!application) {
       const app = createApplication();
@@ -12,7 +12,7 @@ export default async function handler(req, res) {
         application = null;
         throw error;
       });
-    }
+    };
 
     const app = await application;
     const url = new URL(req.url, `https://${req.headers.host || 'localhost'}`);
