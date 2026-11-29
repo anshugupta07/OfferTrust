@@ -17,6 +17,11 @@ const { registerModerationRoutes } = require('./src/routes/moderation');
 
 const DEFAULT_DB_PATH = path.join(__dirname, 'data', 'offertrust.sqlite');
 
+function resolveDatabasePath(options) {
+  return options.dbPath || process.env.OFFERTRUST_DB ||
+    (process.env.VERCEL || process.env.TURSO_DATABASE_URL ? undefined : DEFAULT_DB_PATH);
+}
+
 /**
  * Build the application: database, services, routes and HTTP server (not yet listening).
  * @param {object} [options] Overrides used by tests (clock, dbPath, bootstrapToken, session lifetimes, ...).
@@ -24,7 +29,7 @@ const DEFAULT_DB_PATH = path.join(__dirname, 'data', 'offertrust.sqlite');
 function createApplication(options = {}) {
   const clock = options.clock || Date.now;
   const secureCookies = options.secureCookies === undefined ? process.env.NODE_ENV === 'production' : options.secureCookies;
-  const database = openDatabase(options.dbPath || DEFAULT_DB_PATH);
+  const database = openDatabase(resolveDatabasePath(options));
 
   const ctx = createContext({
     database,
@@ -35,7 +40,18 @@ function createApplication(options = {}) {
     appOrigin: options.appOrigin || process.env.APP_ORIGIN || '',
   });
 
-  const bootstrap = { token: ctx.adminExists() ? null : (options.bootstrapToken || randomBytes(32).toString('hex')) };
+  const bootstrap = { token: options.bootstrapToken || process.env.ADMIN_SETUP_TOKEN || randomBytes(32).toString('hex') };
+  if (!database.ready && database.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'").get().count > 0) {
+    bootstrap.token = null;
+  }
+  const ready = database.ready
+    ? database.ready.then(async () => {
+      if (await ctx.adminExists()) bootstrap.token = null;
+      else if (process.env.VERCEL && !process.env.ADMIN_SETUP_TOKEN && !options.bootstrapToken) {
+        throw new Error('Set ADMIN_SETUP_TOKEN in the Vercel project environment before the first deployment.');
+      }
+    })
+    : Promise.resolve();
   const services = {
     bootstrap,
     dummyHash: makeDummyHash(),
@@ -62,6 +78,7 @@ function createApplication(options = {}) {
   async function handle(req, res) {
     setSecurityHeaders(res, { secure: secureCookies });
     try {
+      await ready;
       const { pathname } = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       if (pathname.startsWith('/api/')) await routeApi(req, res, pathname);
       else await serveStatic(req, res, pathname);
@@ -76,12 +93,15 @@ function createApplication(options = {}) {
   return {
     server,
     database,
+    ready,
+    handle,
     getBootstrapToken: () => bootstrap.token,
     close: () => new Promise((resolve, reject) => {
       const finish = (error) => {
-        database.close();
-        if (error) reject(error);
-        else resolve();
+        Promise.resolve(database.close()).then(() => {
+          if (error) reject(error);
+          else resolve();
+        }, reject);
       };
       if (server.listening) server.close(finish);
       else finish();
@@ -89,8 +109,9 @@ function createApplication(options = {}) {
   };
 }
 
-function startServer() {
-  const app = createApplication({ dbPath: process.env.OFFERTRUST_DB || DEFAULT_DB_PATH });
+async function startServer() {
+  const app = createApplication({ dbPath: process.env.OFFERTRUST_DB || (process.env.TURSO_DATABASE_URL ? undefined : DEFAULT_DB_PATH) });
+  await app.ready;
   const host = process.env.HOST || '127.0.0.1';
   const port = Number(process.env.PORT || 3000);
   app.server.listen(port, host, () => {
@@ -106,7 +127,12 @@ function startServer() {
   return app;
 }
 
-if (require.main === module) startServer();
+if (require.main === module) {
+  startServer().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
 
 module.exports = {
   createApplication,

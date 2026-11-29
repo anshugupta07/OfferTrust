@@ -4,12 +4,13 @@ OfferTrust is a server-backed recruitment-offer review demo. The browser UI is s
 
 ## Run locally
 
-Requirements: Node.js 22.5 or newer (uses the built-in `node:sqlite` module). No runtime dependencies.
+Requirements: Node.js 22.5 or newer (uses the built-in `node:sqlite` module). Install dependencies with `npm install`.
 
-1. Run `npm start`.
-2. Open `http://127.0.0.1:3000`.
-3. On first startup, copy the one-time administrator setup token from the server terminal and enter it in the setup form. Create a unique administrator password.
-4. Candidates and company representatives can register after administrator setup. HR accounts require administrator verification before they can issue or review offers.
+1. Run `npm install`.
+2. Run `npm start`.
+3. Open `http://127.0.0.1:3000`.
+4. On first startup, copy the one-time administrator setup token from the server terminal and enter it in the setup form. Create a unique administrator password.
+5. Candidates and company representatives can register after administrator setup. HR accounts require administrator verification before they can issue or review offers.
 
 SQLite is stored at `data/offertrust.sqlite`. Set `OFFERTRUST_DB` to choose another database path. The server binds to `127.0.0.1` by default. Keep it local unless you have configured HTTPS and deployment security.
 
@@ -20,7 +21,7 @@ SQLite is stored at `data/offertrust.sqlite`. Set `OFFERTRUST_DB` to choose anot
 - State-changing authenticated requests require a session-bound CSRF token. Passwords use salted PBKDF2-SHA-256 (600,000 iterations), with constant-time verification.
 - Login failures are rate-limited per client IP; registration, candidate lookups and overall API traffic have their own limits. Cross-site requests are rejected via `Origin` and `Sec-Fetch-Site`. Requests have a size limit; roles, email, password, compensation, dates, and state transitions are validated by the server.
 - Offer files are sent to the server for signature validation and SHA-256 fingerprinting, then discarded. Only the fingerprint is stored.
-- The server uses prepared SQLite statements, foreign keys, WAL, full synchronous writes, and security headers. Generated SQLite files are excluded from source control.
+- The local server uses prepared SQLite statements, foreign keys, WAL, full synchronous writes, and security headers. Generated SQLite files are excluded from source control.
 
 ## Offer workflow
 
@@ -62,8 +63,21 @@ Skip link, one `h1` per state, landmark regions, labelled controls with `aria-de
 
 ## Deployment limits
 
-This is a single-process demo, not a fully hardened multi-tenant production service. SQLite and the server are local, the database is not encrypted at rest, and the audit hash chain is not independently signed. Do not store real candidate records or confidential documents without an appropriate security and privacy review.
+This is a demo, not a fully hardened multi-tenant production service. Local development uses a single process and an unencrypted SQLite file; the hosted deployment uses Turso. The audit hash chain is not independently signed. Do not store real candidate records or confidential documents without an appropriate security and privacy review.
+
+On Vercel, in-memory rate limits are scoped to individual function instances and are not a global rate-limiting system.
 
 Before exposing it publicly, use HTTPS, set `NODE_ENV=production` so cookies are `Secure`, set `APP_ORIGIN` to the exact HTTPS origin, protect and back up the database, and add operational monitoring, recovery, and deployment-specific controls. For multiple application instances or larger deployments, use a managed database and a shared session store.
 
 The previous browser-only `localStorage` data is not automatically migrated. It remains separate from the server-backed SQLite database.
+
+## Deploy on Vercel
+
+Vercel serves the UI from `public/` and routes `/api/*` to a Node.js function. The function uses Turso for persistent SQLite-compatible storage; it does not rely on Vercel's temporary filesystem.
+
+1. Create a Turso database and generate a database auth token. The local SQLite database is not migrated automatically.
+2. Import this repository into Vercel. The included `vercel.json` sets `public/` as the static output directory and enables the API function.
+3. In the Vercel project's environment variables, set `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and a strong, one-time `ADMIN_SETUP_TOKEN`. Add them for Production and redeploy. Do not put these secrets in source control or share them publicly.
+4. Open the Vercel URL and complete the administrator setup using `ADMIN_SETUP_TOKEN`. Remove that environment variable after setup and redeploy.
+
+The database URL and token are required for every deployment. `APP_ORIGIN` is only needed when using a custom domain; set it to that exact HTTPS origin.

@@ -85,6 +85,17 @@ test('one-time setup token bootstraps admin and protected mutations require CSRF
   assert.equal(afterLogout.data.user, null);
 });
 
+test('concurrent initial setup requests cannot create more than one administrator', async (t) => {
+  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const base = await listen(app);
+  t.after(() => app.close());
+
+  const results = await Promise.all([createAdmin(base), createAdmin(base)]);
+  assert.equal(results.filter((result) => result.response.status === 201).length, 1);
+  assert.equal(results.every((result) => [201, 403, 409].includes(result.response.status)), true);
+  assert.equal(app.database.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'").get().count, 1);
+});
+
 test('idle timeout expires a session on the next protected request', async (t) => {
   let now = Date.UTC(2026, 0, 1);
   const app = createApplication({
@@ -304,4 +315,36 @@ test('SQLite records survive an application restart', async (t) => {
   assert.equal(second.getBootstrapToken(), null);
   assert.equal(second.database.prepare('SELECT email FROM users WHERE role = ?').get('admin').email, 'admin@example.test');
   await second.close();
+});
+
+test('Turso-compatible database executes API transactions and returns rows asynchronously', async (t) => {
+  const previous = {
+    url: process.env.TURSO_DATABASE_URL,
+    token: process.env.TURSO_AUTH_TOKEN,
+    dbPath: process.env.OFFERTRUST_DB,
+    vercel: process.env.VERCEL,
+  };
+  process.env.TURSO_DATABASE_URL = 'file::memory:';
+  process.env.TURSO_AUTH_TOKEN = 'local-test-token';
+  delete process.env.OFFERTRUST_DB;
+  delete process.env.VERCEL;
+
+  const app = createApplication({ secureCookies: false, bootstrapToken: 'setup-token-123' });
+  const base = await listen(app);
+  t.after(async () => {
+    await app.close();
+    if (previous.url === undefined) delete process.env.TURSO_DATABASE_URL;
+    else process.env.TURSO_DATABASE_URL = previous.url;
+    if (previous.token === undefined) delete process.env.TURSO_AUTH_TOKEN;
+    else process.env.TURSO_AUTH_TOKEN = previous.token;
+    if (previous.dbPath === undefined) delete process.env.OFFERTRUST_DB;
+    else process.env.OFFERTRUST_DB = previous.dbPath;
+    if (previous.vercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = previous.vercel;
+  });
+
+  const created = await createAdmin(base);
+  assert.equal(created.response.status, 201);
+  assert.equal((await app.database.prepare('SELECT COUNT(*) AS count FROM users').get()).count, 1);
+  assert.equal((await app.database.prepare('SELECT COUNT(*) AS count FROM audit').get()).count, 1);
 });

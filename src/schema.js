@@ -3,16 +3,19 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
+const { createClient } = require('@libsql/client');
 const { MAX_PAY } = require('./config');
 
-const SCHEMA = `
+const LOCAL_PRAGMAS = `
   PRAGMA foreign_keys = ON;
   PRAGMA busy_timeout = 5000;
   PRAGMA journal_mode = WAL;
   PRAGMA synchronous = FULL;
   PRAGMA trusted_schema = OFF;
   PRAGMA secure_delete = ON;
+`;
 
+const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -85,12 +88,46 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at, absolute_expires_at);
 `;
 
-/** Open (and create if needed) the SQLite database with the hardened pragmas applied. */
+function openTursoDatabase(url, authToken) {
+  if (!authToken) throw new Error('TURSO_AUTH_TOKEN must be configured when using Turso.');
+  const client = createClient({ url, authToken });
+  const prepare = (sql) => ({
+    async get(...args) {
+      const result = await client.execute({ sql, args });
+      return result.rows[0];
+    },
+    async all(...args) {
+      const result = await client.execute({ sql, args });
+      return result.rows;
+    },
+    async run(...args) {
+      const result = await client.execute({ sql, args });
+      return { changes: result.rowsAffected, lastInsertRowid: result.lastInsertRowid };
+    },
+  });
+  return {
+    prepare,
+    exec: (sql) => client.executeMultiple(sql),
+    transaction: (mode) => client.transaction(mode),
+    close: () => client.close(),
+    ready: client.executeMultiple(SCHEMA),
+  };
+}
+
+/** Open a local SQLite database or the configured remote Turso database. */
 function openDatabase(dbPath) {
-  if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const database = new DatabaseSync(dbPath);
+  if (!dbPath && process.env.TURSO_DATABASE_URL) {
+    return openTursoDatabase(process.env.TURSO_DATABASE_URL, process.env.TURSO_AUTH_TOKEN);
+  }
+  if (!dbPath && process.env.VERCEL) {
+    throw new Error('TURSO_DATABASE_URL and TURSO_AUTH_TOKEN must be configured on Vercel.');
+  }
+  const localPath = dbPath || path.join(__dirname, '..', 'data', 'offertrust.sqlite');
+  if (localPath !== ':memory:') fs.mkdirSync(path.dirname(localPath), { recursive: true });
+  const database = new DatabaseSync(localPath);
+  database.exec(LOCAL_PRAGMAS);
   database.exec(SCHEMA);
   return database;
 }
 
-module.exports = { openDatabase };
+module.exports = { openDatabase, openTursoDatabase };

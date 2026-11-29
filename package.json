@@ -3,7 +3,9 @@
   "version": "1.1.0",
   "description": "Server-backed recruitment offer review demo",
   "private": true,
-  "engines": { "node": ">=22.5.0" },
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
@@ -16,5 +18,8 @@
     "eslint": "^9.0.0",
     "globals": "^15.0.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "@libsql/client": "^0.18.0"
+  }
 }
