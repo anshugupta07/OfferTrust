@@ -89,7 +89,11 @@ const SCHEMA = `
 `;
 
 function openTursoDatabase(url, authToken) {
-  if (!authToken) throw new Error('TURSO_AUTH_TOKEN must be configured when using Turso.');
+  if (!authToken) {
+    const error = new Error('TURSO_AUTH_TOKEN must be configured when using Turso.');
+    error.code = 'OFFERTRUST_DEPLOYMENT_CONFIG';
+    throw error;
+  }
   const client = createClient({ url, authToken });
   const prepare = (sql) => ({
     async get(...args) {
@@ -120,7 +124,9 @@ function openDatabase(dbPath) {
     return openTursoDatabase(process.env.TURSO_DATABASE_URL, process.env.TURSO_AUTH_TOKEN);
   }
   if (!dbPath && process.env.VERCEL) {
-    throw new Error('TURSO_DATABASE_URL and TURSO_AUTH_TOKEN must be configured on Vercel.');
+    const error = new Error('TURSO_DATABASE_URL and TURSO_AUTH_TOKEN must be configured on Vercel.');
+    error.code = 'OFFERTRUST_DEPLOYMENT_CONFIG';
+    throw error;
   }
   const localPath = dbPath || path.join(__dirname, '..', 'data', 'offertrust.sqlite');
   if (localPath !== ':memory:') fs.mkdirSync(path.dirname(localPath), { recursive: true });

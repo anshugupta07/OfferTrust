@@ -48,7 +48,9 @@ function createApplication(options = {}) {
     ? database.ready.then(async () => {
       if (await ctx.adminExists()) bootstrap.token = null;
       else if (process.env.VERCEL && !process.env.ADMIN_SETUP_TOKEN && !options.bootstrapToken) {
-        throw new Error('Set ADMIN_SETUP_TOKEN in the Vercel project environment before the first deployment.');
+        const error = new Error('Set ADMIN_SETUP_TOKEN in the Vercel project environment before the first deployment.');
+        error.code = 'OFFERTRUST_DEPLOYMENT_CONFIG';
+        throw error;
       }
     })
     : Promise.resolve();

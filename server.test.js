@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createApplication } = require('./server.js');
+const vercelHandler = require('./api/index.js');
 
 async function listen(app) {
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -347,4 +348,42 @@ test('Turso-compatible database executes API transactions and returns rows async
   assert.equal(created.response.status, 201);
   assert.equal((await app.database.prepare('SELECT COUNT(*) AS count FROM users').get()).count, 1);
   assert.equal((await app.database.prepare('SELECT COUNT(*) AS count FROM audit').get()).count, 1);
+});
+
+test('Vercel handler reports missing database configuration as a readable 503', async () => {
+  const previous = {
+    vercel: process.env.VERCEL,
+    url: process.env.TURSO_DATABASE_URL,
+    token: process.env.TURSO_AUTH_TOKEN,
+    dbPath: process.env.OFFERTRUST_DB,
+  };
+  process.env.VERCEL = '1';
+  delete process.env.TURSO_DATABASE_URL;
+  delete process.env.TURSO_AUTH_TOKEN;
+  delete process.env.OFFERTRUST_DB;
+
+  const response = {
+    headers: {},
+    writeHead(status, headers) {
+      this.status = status;
+      this.headers = headers;
+    },
+    end(body) {
+      this.body = body;
+    },
+  };
+  try {
+    await vercelHandler({ url: '/api/session', headers: { host: 'offer-trust.vercel.app' } }, response);
+    assert.equal(response.status, 503);
+    assert.match(response.body, /TURSO_DATABASE_URL and TURSO_AUTH_TOKEN/);
+  } finally {
+    if (previous.vercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = previous.vercel;
+    if (previous.url === undefined) delete process.env.TURSO_DATABASE_URL;
+    else process.env.TURSO_DATABASE_URL = previous.url;
+    if (previous.token === undefined) delete process.env.TURSO_AUTH_TOKEN;
+    else process.env.TURSO_AUTH_TOKEN = previous.token;
+    if (previous.dbPath === undefined) delete process.env.OFFERTRUST_DB;
+    else process.env.OFFERTRUST_DB = previous.dbPath;
+  }
 });
