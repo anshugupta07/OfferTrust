@@ -34,7 +34,7 @@ SQLite is stored at `data/offertrust.sqlite`. Set `OFFERTRUST_DB` to choose anot
 ## Project structure
 
 ```
-server.js              Entry point: wires the database, services, routes and HTTP server
+src/app-server.js      Entry point: wires the database, services, routes and HTTP server
 core.js                Pure business rules (validation, duplicates, visibility, analytics, audit payload)
 src/
   config.js            Every limit and timeout in one place

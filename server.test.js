@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
-const { createApplication } = require('./server.js');
+const { createApplication } = require('./src/app-server.js');
 
 async function listen(app) {
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));

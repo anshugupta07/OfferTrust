@@ -7,7 +7,7 @@
     "node": "24.x"
   },
   "scripts": {
-    "start": "node server.js",
+    "start": "node src/app-server.js",
     "test": "node --test",
     "test:coverage": "node --test --experimental-test-coverage",
     "lint": "eslint .",

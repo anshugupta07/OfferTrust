@@ -3,19 +3,19 @@
 const { createServer } = require('node:http');
 const { randomBytes } = require('node:crypto');
 const path = require('node:path');
-const config = require('./src/config');
-const { HttpError } = require('./src/errors');
-const { openDatabase } = require('./src/schema');
-const { createContext } = require('./src/context');
-const { createRouter } = require('./src/router');
-const { createRateLimiter } = require('./src/rate-limiter');
-const { makeDummyHash } = require('./src/passwords');
-const { setSecurityHeaders, sendError, serveStatic } = require('./src/http');
-const { registerAuthRoutes } = require('./src/routes/auth');
-const { registerOfferRoutes } = require('./src/routes/offers');
-const { registerModerationRoutes } = require('./src/routes/moderation');
+const config = require('./config');
+const { HttpError } = require('./errors');
+const { openDatabase } = require('./schema');
+const { createContext } = require('./context');
+const { createRouter } = require('./router');
+const { createRateLimiter } = require('./rate-limiter');
+const { makeDummyHash } = require('./passwords');
+const { setSecurityHeaders, sendError, serveStatic } = require('./http');
+const { registerAuthRoutes } = require('./routes/auth');
+const { registerOfferRoutes } = require('./routes/offers');
+const { registerModerationRoutes } = require('./routes/moderation');
 
-const DEFAULT_DB_PATH = path.join(__dirname, 'data', 'offertrust.sqlite');
+const DEFAULT_DB_PATH = path.join(__dirname, '..', 'data', 'offertrust.sqlite');
 
 function resolveDatabasePath(options) {
   return options.dbPath || process.env.OFFERTRUST_DB ||

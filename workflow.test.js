@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createApplication } = require('./server.js');
+const { createApplication } = require('./src/app-server.js');
 
 const PDF = (text) => ({ mimeType: 'application/pdf', base64: Buffer.from(`%PDF-1.7 ${text}`).toString('base64') });
 

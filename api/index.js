@@ -1,7 +1,7 @@
 'use strict';
 
 const { URL } = require('node:url');
-const { createApplication } = require('../server.js');
+const { createApplication } = require('../src/app-server.js');
 let application;
 
 module.exports = async function handler(req, res) {
