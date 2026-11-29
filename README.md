@@ -9,7 +9,7 @@ Requirements: Node.js 24 or newer (uses the built-in `node:sqlite` module). Inst
 1. Run `npm install`.
 2. Run `npm start`.
 3. Open `http://127.0.0.1:3000`.
-4. On first startup, copy the one-time administrator setup token from the server terminal and enter it in the setup form. Create a unique administrator password.
+4. Open the app and create the administrator account on the first-time setup screen. Use a unique administrator password.
 5. Candidates and company representatives can register after administrator setup. HR accounts require administrator verification before they can issue or review offers.
 
 SQLite is stored at `data/offertrust.sqlite`. Set `OFFERTRUST_DB` to choose another database path. The server binds to `127.0.0.1` by default. Keep it local unless you have configured HTTPS and deployment security.
@@ -85,9 +85,9 @@ Vercel serves the UI from `public/` and routes `/api/*` to a Node.js function. T
 
 1. Create a Turso database and generate a database auth token. The local SQLite database is not migrated automatically.
 2. Import this repository into Vercel. The included `vercel.json` selects Vercel's "Other" framework preset and configures the static UI and API function.
-3. In the Vercel project's Production environment variables, set `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and a strong, one-time `ADMIN_SETUP_TOKEN`. Redeploy after setting them. Do not put secrets in source control.
-4. Open the Vercel URL and complete administrator setup using `ADMIN_SETUP_TOKEN`. Remove that variable after setup and redeploy; the Turso URL and token must remain configured.
+3. In the Vercel project's Production environment variables, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. Redeploy after setting them. Do not put secrets in source control.
+4. Open the Vercel URL and create the administrator account right away. The setup screen is only available until the first administrator exists, and there is no setup token, so whoever opens it first becomes the administrator.
 
-If `TURSO_DATABASE_URL` is not set, the Vercel deployment starts in **demo mode** using temporary `/tmp` SQLite storage instead of showing an error. Demo-mode data is not persistent: it is lost on cold starts and redeploys, and separate serverless instances do not share it. If you do not set `ADMIN_SETUP_TOKEN`, a one-time setup token is written to the Vercel function logs. Configure Turso before storing anything you need to keep.
+If `TURSO_DATABASE_URL` is not set, the Vercel deployment starts in **demo mode** using temporary `/tmp` SQLite storage instead of showing an error. Demo-mode data is not persistent: it is lost on cold starts and redeploys, and separate serverless instances do not share it. Configure Turso before storing anything you need to keep.
 
 If the site shows a database connection error, verify the Turso URL and token in Vercel's Production environment.

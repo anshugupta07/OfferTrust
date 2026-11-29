@@ -6,8 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { createApplication, listen, sessionCookie, send, createAdmin } = require('./support.js');
 
-test('one-time setup token bootstraps admin and protected mutations require CSRF', async (t) => {
-  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+test('first-run setup creates the admin and protected mutations require CSRF', async (t) => {
+  const app = createApplication({ dbPath: ':memory:' });
   const base = await listen(app);
   t.after(() => app.close());
 
@@ -15,15 +15,11 @@ test('one-time setup token bootstraps admin and protected mutations require CSRF
   assert.equal(session.data.setupRequired, true);
   assert.equal(Object.hasOwn(session.data, 'setupToken'), false);
 
-  const invalidSetup = await send(base, '/api/setup', {
-    method: 'POST',
-    body: { setupToken: 'wrong-token', name: 'Test Admin', email: 'admin@example.test', password: 'TestAdmin!Password2026' },
-  });
-  assert.equal(invalidSetup.response.status, 403);
-
   const created = await createAdmin(base);
   assert.equal(created.response.status, 201);
   assert.equal(created.data.user.role, 'admin');
+  const secondSetup = await createAdmin(base);
+  assert.equal(secondSetup.response.status, 409);
   assert.match(created.data.csrfToken, /^[a-f0-9]{64}$/);
   assert.match(created.response.headers.get('set-cookie'), /HttpOnly/);
   assert.match(created.response.headers.get('set-cookie'), /SameSite=Lax/);
@@ -52,7 +48,7 @@ test('one-time setup token bootstraps admin and protected mutations require CSRF
 });
 
 test('concurrent initial setup requests cannot create more than one administrator', async (t) => {
-  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const app = createApplication({ dbPath: ':memory:' });
   const base = await listen(app);
   t.after(() => app.close());
 
@@ -66,8 +62,7 @@ test('idle timeout expires a session on the next protected request', async (t) =
   let now = Date.UTC(2026, 0, 1);
   const app = createApplication({
     dbPath: ':memory:',
-    bootstrapToken: 'setup-token-123',
-    clock: () => now,
+        clock: () => now,
     idleSessionMs: 1000,
     absoluteSessionMs: 5000,
   });
@@ -87,8 +82,7 @@ test('idle activity cannot extend the absolute session lifetime', async (t) => {
   let now = Date.UTC(2026, 0, 1);
   const app = createApplication({
     dbPath: ':memory:',
-    bootstrapToken: 'setup-token-123',
-    clock: () => now,
+        clock: () => now,
     idleSessionMs: 1000,
     absoluteSessionMs: 2500,
   });
@@ -107,7 +101,7 @@ test('idle activity cannot extend the absolute session lifetime', async (t) => {
 });
 
 test('server validates file contents, role, and duplicate offers before storing', async (t) => {
-  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const app = createApplication({ dbPath: ':memory:' });
   const base = await listen(app);
   t.after(() => app.close());
   const admin = await createAdmin(base);
@@ -170,7 +164,7 @@ test('server validates file contents, role, and duplicate offers before storing'
 });
 
 test('verified HR can only see compensation after candidate consent', async (t) => {
-  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const app = createApplication({ dbPath: ':memory:' });
   const base = await listen(app);
   t.after(() => app.close());
   const admin = await createAdmin(base);
@@ -231,7 +225,7 @@ test('verified HR can only see compensation after candidate consent', async (t) 
 
 test('login is throttled and state changes reject a foreign origin', async (t) => {
   let now = Date.UTC(2026, 0, 1);
-  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123', clock: () => now });
+  const app = createApplication({ dbPath: ':memory:', clock: () => now });
   const base = await listen(app);
   t.after(() => app.close());
   const admin = await createAdmin(base);
@@ -274,14 +268,13 @@ test('SQLite records survive an application restart', async (t) => {
     fs.rmdirSync(directory);
   });
 
-  const first = createApplication({ dbPath, bootstrapToken: 'setup-token-123' });
+  const first = createApplication({ dbPath });
   const firstBase = await listen(first);
   const created = await createAdmin(firstBase);
   assert.equal(created.response.status, 201);
   await first.close();
 
   const second = createApplication({ dbPath });
-  assert.equal(second.getBootstrapToken(), null);
   assert.equal(second.database.prepare('SELECT email FROM users WHERE role = ?').get('admin').email, 'admin@example.test');
   await second.close();
 });
@@ -289,7 +282,7 @@ test('SQLite records survive an application restart', async (t) => {
 test('session reads are one query and the idle expiry is only rewritten when stale', async (t) => {
   let now = Date.UTC(2026, 0, 1);
   const app = createApplication({
-    dbPath: ':memory:', bootstrapToken: 'setup-token-123', clock: () => now,
+    dbPath: ':memory:', clock: () => now,
     idleSessionMs: 100000, absoluteSessionMs: 1000000,
   });
   const base = await listen(app);
@@ -308,7 +301,7 @@ test('session reads are one query and the idle expiry is only rewritten when sta
 });
 
 test('static files are served with an ETag and revalidate with 304', async (t) => {
-  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const app = createApplication({ dbPath: ':memory:' });
   const base = await listen(app);
   t.after(() => app.close());
 
@@ -327,7 +320,7 @@ test('static files are served with an ETag and revalidate with 304', async (t) =
 });
 
 test('static files are gzip-compressed on request and plain otherwise', async (t) => {
-  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const app = createApplication({ dbPath: ':memory:' });
   const base = await listen(app);
   t.after(() => app.close());
   const { gunzipSync } = require('node:zlib');
@@ -352,7 +345,7 @@ test('static files are gzip-compressed on request and plain otherwise', async (t
 
 test('dashboard aggregates are cached until a write commits or the TTL passes', async (t) => {
   let now = Date.UTC(2026, 0, 1);
-  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123', clock: () => now });
+  const app = createApplication({ dbPath: ':memory:', clock: () => now });
   const base = await listen(app);
   t.after(() => app.close());
   await createAdmin(base);

@@ -7,7 +7,7 @@ const PDF = (text) => ({ mimeType: 'application/pdf', base64: Buffer.from(`%PDF-
 
 /** Start an in-memory app and return small helpers for acting as different users. */
 async function boot(t, options = {}) {
-  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123', ...options });
+  const app = createApplication({ dbPath: ':memory:', ...options });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(() => app.close());
@@ -37,7 +37,7 @@ async function boot(t, options = {}) {
   }
 
   const admin = await signUp('/api/setup', {
-    setupToken: 'setup-token-123', name: 'Admin', email: 'admin@example.test', password: 'Admin!Password2026',
+    name: 'Admin', email: 'admin@example.test', password: 'Admin!Password2026',
   });
   const register = (name, email, role, company) =>
     signUp('/api/register', { name, email, role, company, password: 'Strong!Password2026' });

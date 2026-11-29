@@ -16,7 +16,7 @@ async function signedIn(result, message) {
 }
 
 const setupAdmin = async (fields) => signedIn(
-  await post('/api/setup', { setupToken: fields.setupToken, name: fields.name, email: fields.email, password: fields.password }),
+  await post('/api/setup', { name: fields.name, email: fields.email, password: fields.password }),
   'Administrator account created.');
 
 const register = async (fields) => signedIn(
@@ -30,8 +30,7 @@ const login = async (fields) => {
 
 function setupCard() {
   return form('Set up your administrator account', [
-    h('p', { class: 'help-text' }, 'This one-time step is for the site administrator. Enter the setup code shown when the site was started. Candidates and company representatives can register after setup.'),
-    field('Setup token', 'setupToken', { required: true, autocomplete: 'off', spellcheck: 'false' }),
+    h('p', { class: 'help-text' }, 'This one-time step is for the site administrator. Create the first account to manage the site. Candidates and company representatives can register after setup.'),
     field('Full name', 'name', { required: true, maxlength: 80, autocomplete: 'name' }),
     field('Email', 'email', { type: 'email', required: true, autocomplete: 'email' }),
     field('Password', 'password', { type: 'password', required: true, minlength: 12, maxlength: 128, autocomplete: 'new-password' }, 'input', PASSWORD_HELP),
@@ -106,7 +105,7 @@ function authSwitcher() {
     }, 'Create account'));
 }
 
-/** Show administrator setup only before bootstrap; otherwise expose regular account access. */
+/** Show administrator setup only until the first admin exists; otherwise expose regular account access. */
 export const authView = () => {
   if (state.setupRequired) {
     return [h('div', { class: 'auth-layout auth-setup' },

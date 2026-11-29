@@ -1,6 +1,5 @@
 'use strict';
 
-const { timingSafeEqual } = require('node:crypto');
 const { HttpError } = require('../errors');
 const { readJson, sendJson } = require('../http');
 const { hashPassword, verifyPassword } = require('../passwords');
@@ -8,11 +7,6 @@ const { validateEmail, validateName, validatePassword, validateText, validateCho
 
 const MAX_PASSWORD_INPUT = 128;
 const clientIp = (req) => req.socket.remoteAddress || 'unknown';
-
-function tokensMatch(supplied, expected) {
-  return typeof supplied === 'string' && supplied.length === expected.length &&
-    timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
-}
 
 /** Insert a user and its audit entry atomically; maps duplicate emails to a 409. */
 async function insertUser(ctx, { email, name, role, company, passwordHash, verified, auditAction }) {
@@ -37,9 +31,9 @@ async function insertUser(ctx, { email, name, role, company, passwordHash, verif
 /**
  * @param {object} router
  * @param {object} ctx shared server context
- * @param {{ bootstrap: { token: string|null }, loginLimiter: object, registrationLimiter: object, dummyHash: string }} services
+ * @param {{ loginLimiter: object, registrationLimiter: object, dummyHash: string }} services
  */
-function registerAuthRoutes(router, ctx, { bootstrap, loginLimiter, registrationLimiter, dummyHash }) {
+function registerAuthRoutes(router, ctx, { loginLimiter, registrationLimiter, dummyHash }) {
   router.get('/api/session', async (req, res) => {
     const session = await ctx.getSession(req, res);
     sendJson(res, 200, {
@@ -52,18 +46,13 @@ function registerAuthRoutes(router, ctx, { bootstrap, loginLimiter, registration
   router.post('/api/setup', async (req, res) => {
     ctx.checkOrigin(req);
     const body = await readJson(req);
-    if (!bootstrap.token || !tokensMatch(body.setupToken, bootstrap.token)) {
-      throw new HttpError(403, 'Administrator setup is not available or the setup token is invalid.');
-    }
     if (await ctx.adminExists()) {
-      bootstrap.token = null;
       throw new HttpError(409, 'An administrator account already exists.');
     }
     const email = validateEmail(body.email);
     const name = validateName(body.name);
     const passwordHash = await hashPassword(validatePassword(body.password));
     const user = await insertUser(ctx, { email, name, role: 'admin', company: '', passwordHash, verified: true, auditAction: 'ADMIN_SETUP' });
-    bootstrap.token = null;
     sendJson(res, 201, await ctx.createSession(user, res));
   });
 

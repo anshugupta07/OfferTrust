@@ -1,7 +1,6 @@
 'use strict';
 
 const { createServer } = require('node:http');
-const { randomBytes } = require('node:crypto');
 const path = require('node:path');
 const config = require('./config');
 const { HttpError } = require('./errors');
@@ -24,7 +23,7 @@ function resolveDatabasePath(options) {
 
 /**
  * Build the application: database, services, routes and HTTP server (not yet listening).
- * @param {object} [options] Overrides used by tests (clock, dbPath, bootstrapToken, session lifetimes, ...).
+ * @param {object} [options] Overrides used by tests (clock, dbPath, session lifetimes, ...).
  */
 function createApplication(options = {}) {
   const clock = options.clock || Date.now;
@@ -40,28 +39,8 @@ function createApplication(options = {}) {
     appOrigin: options.appOrigin || process.env.APP_ORIGIN || '',
   });
 
-  const bootstrap = { token: options.bootstrapToken || process.env.ADMIN_SETUP_TOKEN || randomBytes(32).toString('hex') };
-  if (!database.ready && database.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'").get().count > 0) {
-    bootstrap.token = null;
-  }
-  const demoMode = Boolean(process.env.VERCEL) && !process.env.TURSO_DATABASE_URL &&
-    !options.dbPath && !process.env.OFFERTRUST_DB;
-  if (demoMode && bootstrap.token && !process.env.ADMIN_SETUP_TOKEN && !options.bootstrapToken) {
-    // No way to show the console on Vercel, so surface the one-time token in the function logs.
-    console.warn(`OfferTrust demo-mode administrator setup token: ${bootstrap.token}`);
-  }
-  const ready = database.ready
-    ? database.ready.then(async () => {
-      if (await ctx.adminExists()) bootstrap.token = null;
-      else if (process.env.VERCEL && !process.env.ADMIN_SETUP_TOKEN && !options.bootstrapToken) {
-        const error = new Error('Set ADMIN_SETUP_TOKEN in the Vercel project environment before the first deployment.');
-        error.code = 'OFFERTRUST_DEPLOYMENT_CONFIG';
-        throw error;
-      }
-    })
-    : Promise.resolve();
+  const ready = database.ready || Promise.resolve();
   const services = {
-    bootstrap,
     dummyHash: makeDummyHash(),
     loginLimiter: createRateLimiter({ clock, max: config.LOGIN_FAILURE_LIMIT, windowMs: config.LOGIN_WINDOW_MS }),
     registrationLimiter: createRateLimiter({ clock, max: config.REGISTRATION_LIMIT, windowMs: config.LOGIN_WINDOW_MS }),
@@ -103,7 +82,6 @@ function createApplication(options = {}) {
     database,
     ready,
     handle,
-    getBootstrapToken: () => bootstrap.token,
     close: () => new Promise((resolve, reject) => {
       const finish = (error) => {
         Promise.resolve(database.close()).then(() => {
@@ -124,10 +102,6 @@ async function startServer() {
   const port = Number(process.env.PORT || 3000);
   app.server.listen(port, host, () => {
     console.log(`OfferTrust is running at http://${host}:${port}`);
-    if (app.getBootstrapToken()) {
-      console.log(`First-run administrator setup token: ${app.getBootstrapToken()}`);
-      console.log('Enter this token once in the administrator setup form.');
-    }
   });
   const shutdown = () => app.close().finally(() => process.exit(0));
   process.once('SIGINT', shutdown);

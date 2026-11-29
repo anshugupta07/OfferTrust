@@ -28,10 +28,10 @@ async function send(base, route, { method = 'GET', body, cookie, csrf, origin } 
   return { response, data: text ? JSON.parse(text) : {} };
 }
 
-async function createAdmin(base, token = 'setup-token-123') {
+async function createAdmin(base) {
   const result = await send(base, '/api/setup', {
     method: 'POST',
-    body: { setupToken: token, name: 'Test Admin', email: 'admin@example.test', password: 'TestAdmin!Password2026' },
+    body: { name: 'Test Admin', email: 'admin@example.test', password: 'TestAdmin!Password2026' },
   });
   return { ...result, cookie: sessionCookie(result.response) };
 }
