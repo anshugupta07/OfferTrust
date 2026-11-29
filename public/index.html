@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A transparent local demo for reviewing and verifying recruitment offers.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>OfferTrust | Clear, verified offers</title>
+  <link rel="stylesheet" href="styles.css">
+  <meta name="theme-color" content="#2857d5">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to main content</a>
+  <div class="page-shell">
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="OfferTrust home">
+        <span class="brand-mark" aria-hidden="true">O</span>
+        <span class="brand-name">OfferTrust<span class="brand-caption">Clear offers. Confident decisions.</span></span>
+      </a>
+      <nav id="nav" aria-label="Primary"></nav>
+    </header>
+    <main id="main" tabindex="-1">
+      <noscript><p class="error-panel noscript">OfferTrust needs JavaScript to run. Please enable it and reload.</p></noscript>
+      <h1 id="app-title" class="visually-hidden" hidden>OfferTrust workspace</h1>
+      <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+      <p id="alert" role="alert" aria-atomic="true"></p>
+      <div id="view" class="view-content"></div>
+    </main>
+    <footer class="site-footer">
+      <span>OfferTrust</span>
+      <span>Track offers clearly. Choose when to share compensation with HR.</span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -1,0 +1,307 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createApplication } = require('./server.js');
+
+async function listen(app) {
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  return `http://127.0.0.1:${app.server.address().port}`;
+}
+
+function sessionCookie(response) {
+  const cookie = response.headers.get('set-cookie') || '';
+  const match = /offertrust_session=([a-f0-9]{64})/i.exec(cookie);
+  return match ? match[1] : '';
+}
+
+async function send(base, route, { method = 'GET', body, cookie, csrf, origin } = {}) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (cookie) headers.Cookie = `offertrust_session=${cookie}`;
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  if (origin) headers.Origin = origin;
+  const response = await fetch(`${base}${route}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  return { response, data: text ? JSON.parse(text) : {} };
+}
+
+async function createAdmin(base, token = 'setup-token-123') {
+  const result = await send(base, '/api/setup', {
+    method: 'POST',
+    body: { setupToken: token, name: 'Test Admin', email: 'admin@example.test', password: 'TestAdmin!Password2026' },
+  });
+  return { ...result, cookie: sessionCookie(result.response) };
+}
+
+test('one-time setup token bootstraps admin and protected mutations require CSRF', async (t) => {
+  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const base = await listen(app);
+  t.after(() => app.close());
+
+  const session = await send(base, '/api/session');
+  assert.equal(session.data.setupRequired, true);
+  assert.equal(Object.hasOwn(session.data, 'setupToken'), false);
+
+  const invalidSetup = await send(base, '/api/setup', {
+    method: 'POST',
+    body: { setupToken: 'wrong-token', name: 'Test Admin', email: 'admin@example.test', password: 'TestAdmin!Password2026' },
+  });
+  assert.equal(invalidSetup.response.status, 403);
+
+  const created = await createAdmin(base);
+  assert.equal(created.response.status, 201);
+  assert.equal(created.data.user.role, 'admin');
+  assert.match(created.data.csrfToken, /^[a-f0-9]{64}$/);
+  assert.match(created.response.headers.get('set-cookie'), /HttpOnly/);
+  assert.match(created.response.headers.get('set-cookie'), /SameSite=Lax/);
+  assert.equal(app.database.prepare('SELECT COUNT(*) AS count FROM users').get().count, 1);
+  assert.match(app.database.prepare('SELECT password_hash FROM users').get().password_hash, /^pbkdf2-sha256\$600000\$/);
+  assert.equal(app.database.prepare('SELECT COUNT(*) AS count FROM sessions').get().count, 1);
+
+  const afterSetup = await send(base, '/api/session');
+  assert.equal(afterSetup.data.setupRequired, false);
+  assert.equal(Object.hasOwn(afterSetup.data, 'setupToken'), false);
+  const publicAdminRegistration = await send(base, '/api/register', {
+    method: 'POST',
+    body: { name: 'Another Admin', email: 'another-admin@example.test', password: 'TestAdmin!Password2026', role: 'admin' },
+  });
+  assert.equal(publicAdminRegistration.response.status, 400);
+  assert.equal(app.database.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'").get().count, 1);
+
+  const rejectedLogout = await send(base, '/api/logout', { method: 'POST', body: {}, cookie: created.cookie });
+  assert.equal(rejectedLogout.response.status, 403);
+  const logout = await send(base, '/api/logout', {
+    method: 'POST', body: {}, cookie: created.cookie, csrf: created.data.csrfToken,
+  });
+  assert.equal(logout.response.status, 200);
+  const afterLogout = await send(base, '/api/session', { cookie: created.cookie });
+  assert.equal(afterLogout.data.user, null);
+});
+
+test('idle timeout expires a session on the next protected request', async (t) => {
+  let now = Date.UTC(2026, 0, 1);
+  const app = createApplication({
+    dbPath: ':memory:',
+    bootstrapToken: 'setup-token-123',
+    clock: () => now,
+    idleSessionMs: 1000,
+    absoluteSessionMs: 5000,
+  });
+  const base = await listen(app);
+  t.after(() => app.close());
+  const created = await createAdmin(base);
+  assert.equal(created.response.status, 201);
+
+  now += 1001;
+  const expired = await send(base, '/api/offers', { cookie: created.cookie });
+  assert.equal(expired.response.status, 401);
+  assert.match(expired.response.headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal(app.database.prepare('SELECT COUNT(*) AS count FROM sessions').get().count, 0);
+});
+
+test('idle activity cannot extend the absolute session lifetime', async (t) => {
+  let now = Date.UTC(2026, 0, 1);
+  const app = createApplication({
+    dbPath: ':memory:',
+    bootstrapToken: 'setup-token-123',
+    clock: () => now,
+    idleSessionMs: 1000,
+    absoluteSessionMs: 2500,
+  });
+  const base = await listen(app);
+  t.after(() => app.close());
+  const created = await createAdmin(base);
+
+  now += 900;
+  assert.equal((await send(base, '/api/offers', { cookie: created.cookie })).response.status, 200);
+  now += 900;
+  assert.equal((await send(base, '/api/offers', { cookie: created.cookie })).response.status, 200);
+  now += 700;
+  const expired = await send(base, '/api/session', { cookie: created.cookie });
+  assert.equal(expired.data.user, null);
+  assert.equal(app.database.prepare('SELECT COUNT(*) AS count FROM sessions').get().count, 0);
+});
+
+test('server validates file contents, role, and duplicate offers before storing', async (t) => {
+  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const base = await listen(app);
+  t.after(() => app.close());
+  const admin = await createAdmin(base);
+  assert.equal(admin.response.status, 201);
+
+  const candidateResponse = await send(base, '/api/register', {
+    method: 'POST',
+    body: { name: 'Candidate', email: 'candidate@example.test', password: 'Candidate!Password2026', role: 'candidate' },
+  });
+  assert.equal(candidateResponse.response.status, 201);
+  const candidateCookie = sessionCookie(candidateResponse.response);
+  const candidateCsrf = candidateResponse.data.csrfToken;
+  const payload = {
+    company: 'Acme',
+    role: 'Engineer',
+    fixed: 100000,
+    variable: 20000,
+    document: { mimeType: 'application/pdf', base64: Buffer.from('not a PDF').toString('base64') },
+  };
+  const spoofedFile = await send(base, '/api/offers', {
+    method: 'POST', body: payload, cookie: candidateCookie, csrf: candidateCsrf,
+  });
+  assert.equal(spoofedFile.response.status, 400);
+  assert.equal(app.database.prepare('SELECT COUNT(*) AS count FROM offers').get().count, 0);
+
+  const validPayload = {
+    ...payload,
+    document: { mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.7').toString('base64') },
+  };
+  const invalidCompensation = await send(base, '/api/offers', {
+    method: 'POST',
+    body: { ...validPayload, fixed: 1000000001 },
+    cookie: candidateCookie,
+    csrf: candidateCsrf,
+  });
+  assert.equal(invalidCompensation.response.status, 400);
+  const invalidDate = await send(base, '/api/offers', {
+    method: 'POST',
+    body: { ...validPayload, expires: '2026-02-31' },
+    cookie: candidateCookie,
+    csrf: candidateCsrf,
+  });
+  assert.equal(invalidDate.response.status, 400);
+
+  const saved = await send(base, '/api/offers', {
+    method: 'POST', body: validPayload, cookie: candidateCookie, csrf: candidateCsrf,
+  });
+  assert.equal(saved.response.status, 201);
+  assert.ok(app.database.prepare('SELECT file_hash FROM offers').get().file_hash);
+
+  const duplicate = await send(base, '/api/offers', {
+    method: 'POST', body: validPayload, cookie: candidateCookie, csrf: candidateCsrf,
+  });
+  assert.equal(duplicate.response.status, 409);
+
+  const forbiddenAdminRead = await send(base, '/api/admin/organizations', { cookie: candidateCookie });
+  assert.equal(forbiddenAdminRead.response.status, 403);
+});
+
+test('verified HR can only see compensation after candidate consent', async (t) => {
+  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const base = await listen(app);
+  t.after(() => app.close());
+  const admin = await createAdmin(base);
+  const hr = await send(base, '/api/register', {
+    method: 'POST',
+    body: { name: 'Acme HR', email: 'hr@example.test', password: 'TestHR!Password2026', role: 'hr', company: 'Acme' },
+  });
+  const candidate = await send(base, '/api/register', {
+    method: 'POST',
+    body: { name: 'Candidate', email: 'candidate@example.test', password: 'Candidate!Password2026', role: 'candidate' },
+  });
+  const hrCookie = sessionCookie(hr.response);
+  const candidateCookie = sessionCookie(candidate.response);
+  const offerResponse = await send(base, '/api/offers', {
+    method: 'POST',
+    cookie: candidateCookie,
+    csrf: candidate.data.csrfToken,
+    body: {
+      company: 'Acme',
+      role: 'Engineer',
+      fixed: 100000,
+      variable: 20000,
+      document: { mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.7').toString('base64') },
+    },
+  });
+  assert.equal(offerResponse.response.status, 201);
+
+  const hrId = hr.data.user.id;
+  const verified = await send(base, `/api/admin/organizations/${hrId}/verify`, {
+    method: 'POST', body: {}, cookie: admin.cookie, csrf: admin.data.csrfToken,
+  });
+  assert.equal(verified.response.status, 200);
+  const decision = await send(base, `/api/offers/${offerResponse.data.id}/decision`, {
+    method: 'POST', body: { decision: 'verify' }, cookie: hrCookie, csrf: hr.data.csrfToken,
+  });
+  assert.equal(decision.response.status, 200);
+
+  const lookupUrl = '/api/offers/lookup';
+  const lookup = { method: 'POST', body: { email: 'candidate@example.test' }, cookie: hrCookie, csrf: hr.data.csrfToken };
+  const hidden = await send(base, lookupUrl, lookup);
+  assert.equal(hidden.data.offers[0].compensationHidden, true);
+  assert.equal(hidden.data.offers[0].ctc, null);
+
+  const consent = await send(base, `/api/offers/${offerResponse.data.id}/consent`, {
+    method: 'POST', body: { consent: true }, cookie: candidateCookie, csrf: candidate.data.csrfToken,
+  });
+  assert.equal(consent.response.status, 200);
+  const visible = await send(base, lookupUrl, lookup);
+  assert.equal(visible.data.offers[0].compensationHidden, false);
+  assert.equal(visible.data.offers[0].ctc, 120000);
+
+  const crossRoleDecision = await send(base, `/api/offers/${offerResponse.data.id}/decision`, {
+    method: 'POST', body: { decision: 'reject' }, cookie: candidateCookie, csrf: candidate.data.csrfToken,
+  });
+  assert.equal(crossRoleDecision.response.status, 403);
+});
+
+test('login is throttled and state changes reject a foreign origin', async (t) => {
+  let now = Date.UTC(2026, 0, 1);
+  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123', clock: () => now });
+  const base = await listen(app);
+  t.after(() => app.close());
+  const admin = await createAdmin(base);
+
+  const foreignOrigin = await send(base, '/api/logout', {
+    method: 'POST',
+    body: {},
+    cookie: admin.cookie,
+    csrf: admin.data.csrfToken,
+    origin: 'https://attacker.example',
+  });
+  assert.equal(foreignOrigin.response.status, 403);
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const invalid = await send(base, '/api/login', {
+      method: 'POST',
+      body: { email: 'admin@example.test', password: 'WrongPassword!2026' },
+    });
+    assert.equal(invalid.response.status, 401);
+  }
+  const throttled = await send(base, '/api/login', {
+    method: 'POST',
+    body: { email: 'admin@example.test', password: 'TestAdmin!Password2026' },
+  });
+  assert.equal(throttled.response.status, 429);
+
+  now += 15 * 60 * 1000;
+  const afterWindow = await send(base, '/api/login', {
+    method: 'POST',
+    body: { email: 'admin@example.test', password: 'TestAdmin!Password2026' },
+  });
+  assert.equal(afterWindow.response.status, 200);
+});
+
+test('SQLite records survive an application restart', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'offertrust-test-'));
+  const dbPath = path.join(directory, 'offertrust.sqlite');
+  t.after(() => {
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${dbPath}${suffix}`, { force: true });
+    fs.rmdirSync(directory);
+  });
+
+  const first = createApplication({ dbPath, bootstrapToken: 'setup-token-123' });
+  const firstBase = await listen(first);
+  const created = await createAdmin(firstBase);
+  assert.equal(created.response.status, 201);
+  await first.close();
+
+  const second = createApplication({ dbPath });
+  assert.equal(second.getBootstrapToken(), null);
+  assert.equal(second.database.prepare('SELECT email FROM users WHERE role = ?').get('admin').email, 'admin@example.test');
+  await second.close();
+});
