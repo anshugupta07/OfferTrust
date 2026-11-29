@@ -349,3 +349,41 @@ test('Turso-compatible database executes API transactions and returns rows async
   assert.equal((await app.database.prepare('SELECT COUNT(*) AS count FROM users').get()).count, 1);
   assert.equal((await app.database.prepare('SELECT COUNT(*) AS count FROM audit').get()).count, 1);
 });
+
+test('Vercel Web handler serves real login setup through Turso', async () => {
+  const { default: vercelHandler } = await import('./api/index.mjs');
+  const previous = {
+    vercel: process.env.VERCEL,
+    url: process.env.TURSO_DATABASE_URL,
+    token: process.env.TURSO_AUTH_TOKEN,
+    dbPath: process.env.OFFERTRUST_DB,
+    adminSetupToken: process.env.ADMIN_SETUP_TOKEN,
+    appOrigin: process.env.APP_ORIGIN,
+  };
+  process.env.VERCEL = '1';
+  process.env.TURSO_DATABASE_URL = 'file::memory:';
+  process.env.TURSO_AUTH_TOKEN = 'local-test-token';
+  process.env.ADMIN_SETUP_TOKEN = 'one-time-setup-token';
+  process.env.APP_ORIGIN = 'https://offer-trust.vercel.app';
+  delete process.env.OFFERTRUST_DB;
+
+  try {
+    const request = new Request('https://offer-trust.vercel.app/api/session?__route=%2Fapi%2Fsession');
+    const response = await vercelHandler.fetch(request);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).setupRequired, true);
+  } finally {
+    if (previous.vercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = previous.vercel;
+    if (previous.url === undefined) delete process.env.TURSO_DATABASE_URL;
+    else process.env.TURSO_DATABASE_URL = previous.url;
+    if (previous.token === undefined) delete process.env.TURSO_AUTH_TOKEN;
+    else process.env.TURSO_AUTH_TOKEN = previous.token;
+    if (previous.dbPath === undefined) delete process.env.OFFERTRUST_DB;
+    else process.env.OFFERTRUST_DB = previous.dbPath;
+    if (previous.adminSetupToken === undefined) delete process.env.ADMIN_SETUP_TOKEN;
+    else process.env.ADMIN_SETUP_TOKEN = previous.adminSetupToken;
+    if (previous.appOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previous.appOrigin;
+  }
+});

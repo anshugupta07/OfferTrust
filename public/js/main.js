@@ -65,7 +65,8 @@ async function render({ moveFocus = false } = {}) {
   try {
     if (state.startupError) {
       view.append(h('section', { class: 'error-panel', 'aria-label': 'Server unavailable' },
-        h('h2', {}, 'OfferTrust server unavailable'), h('p', {}, state.startupError)));
+        h('h2', {}, 'Account service unavailable'), h('p', {}, state.startupError)),
+      ...authView());
       return;
     }
     if (!state.me) {
@@ -100,8 +101,9 @@ async function init() {
     state.me = session.user;
     state.csrfToken = session.csrfToken;
     state.setupRequired = session.setupRequired;
-  } catch {
-    state.startupError = 'Start the server with `npm start`, then reload this page. The application cannot access its database while the server is offline.';
+  } catch (error) {
+    state.startupError = errorMessage(error, 'The account service is unavailable. Check the database configuration and reload.');
+    state.setupRequired = false;
   }
   await render();
 }

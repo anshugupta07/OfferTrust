@@ -63,7 +63,7 @@ Skip link, one `h1` per state, landmark regions, labelled controls with `aria-de
 
 ## Deployment limits
 
-The Vercel site is a static preview only. Its navigation is illustrative; it does not support accounts, saving offers, or real candidate data. Local development runs a separate server-backed version using an unencrypted SQLite file. Neither version is a fully hardened multi-tenant production service. Do not store real candidate records or confidential documents without an appropriate security and privacy review.
+The Vercel site uses a serverless API and Turso database. Local development uses a single-process SQLite database. Neither version is a fully hardened multi-tenant production service. Do not store real candidate records or confidential documents without an appropriate security and privacy review.
 
 Before exposing it publicly, use HTTPS, set `NODE_ENV=production` so cookies are `Secure`, set `APP_ORIGIN` to the exact HTTPS origin, protect and back up the database, and add operational monitoring, recovery, and deployment-specific controls. For multiple application instances or larger deployments, use a managed database and a shared session store.
 
@@ -71,4 +71,11 @@ The previous browser-only `localStorage` data is not automatically migrated. It 
 
 ## Deploy on Vercel
 
-Vercel serves the static files in `public/` and does not deploy an API function or database. Import this repository into Vercel and deploy; no database or environment variables are required. The site shows sample data only. To run the server-backed version locally instead, use `npm start` and follow the administrator setup steps above.
+Vercel serves the UI from `public/` and routes `/api/*` to a Node.js function. The function uses Turso for persistent SQLite-compatible storage; it does not rely on Vercel's temporary filesystem.
+
+1. Create a Turso database and generate a database auth token. The local SQLite database is not migrated automatically.
+2. Import this repository into Vercel. The included `vercel.json` configures the static UI and API function.
+3. In the Vercel project's Production environment variables, set `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and a strong, one-time `ADMIN_SETUP_TOKEN`. Redeploy after setting them. Do not put secrets in source control.
+4. Open the Vercel URL and complete administrator setup using `ADMIN_SETUP_TOKEN`. Remove that variable after setup and redeploy; the Turso URL and token must remain configured.
+
+If the site shows a database configuration error, verify the Turso URL and token in Vercel's Production environment.
