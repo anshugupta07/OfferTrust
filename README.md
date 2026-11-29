@@ -74,7 +74,7 @@ The previous browser-only `localStorage` data is not automatically migrated. It 
 Vercel serves the UI from `public/` and routes `/api/*` to a Node.js function. The function uses Turso for persistent SQLite-compatible storage; it does not rely on Vercel's temporary filesystem.
 
 1. Create a Turso database and generate a database auth token. The local SQLite database is not migrated automatically.
-2. Import this repository into Vercel. The included `vercel.json` configures the static UI and API function.
+2. Import this repository into Vercel. The included `vercel.json` selects Vercel's "Other" framework preset and configures the static UI and API function.
 3. In the Vercel project's Production environment variables, set `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and a strong, one-time `ADMIN_SETUP_TOKEN`. Redeploy after setting them. Do not put secrets in source control.
 4. Open the Vercel URL and complete administrator setup using `ADMIN_SETUP_TOKEN`. Remove that variable after setup and redeploy; the Turso URL and token must remain configured.
 
