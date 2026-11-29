@@ -7,6 +7,7 @@ const { createRouter } = require('./router');
 const { hashPassword, verifyPassword } = require('./passwords');
 const { resolveStaticPath } = require('./http');
 const V = require('./validators');
+const { MAX_TRACKED_CLIENTS } = require('./config');
 
 test('password hashes are salted, verifiable and reject malformed input', async () => {
   const first = await hashPassword('correct horse battery staple');
@@ -33,6 +34,18 @@ test('rate limiter enforces the window and resets after it', () => {
   assert.equal(limiter.isAllowed('c'), false);
   limiter.reset('c');
   assert.equal(limiter.isAllowed('c'), true);
+});
+
+test('rate limiter caps tracked clients without evicting live windows', () => {
+  let now = 0;
+  const limiter = createRateLimiter({ clock: () => now, max: 1, windowMs: 1000 });
+  for (let i = 0; i < MAX_TRACKED_CLIENTS; i += 1) {
+    assert.equal(limiter.take(`client-${i}`), true);
+  }
+  assert.equal(limiter.isAllowed('overflow'), false);
+  assert.equal(limiter.take('overflow'), false);
+  now += 1000;
+  assert.equal(limiter.take('overflow'), true);
 });
 
 test('router matches exact paths and captures regexp groups by method', () => {

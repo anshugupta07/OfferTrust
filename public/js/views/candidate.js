@@ -40,7 +40,7 @@ function progressSelect(offer) {
       try {
         await post(`/api/offers/${offer.id}/progress`, { progress: event.target.value });
         say('Offer progress updated.');
-        await state.render();
+        await state.render({ moveFocus: true });
       } catch (error) {
         event.target.value = offer.progress;
         say(errorMessage(error), true);

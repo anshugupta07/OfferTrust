@@ -158,7 +158,11 @@ test('report, blacklist, appeal, lift and audit chain verification', async (t) =
   const reports = await call('/api/admin/reports', { as: admin });
   assert.equal(reports.data.reports.length, 1);
   assert.equal((await call(`/api/admin/reports/${report.data.id}/decision`, { method: 'POST', as: admin, body: { decision: 'nope' } })).status, 400);
-  assert.equal((await call(`/api/admin/reports/${report.data.id}/decision`, { method: 'POST', as: admin, body: { decision: 'blacklist' } })).status, 200);
+  const reportDecisions = await Promise.all([1, 2].map(() =>
+    call(`/api/admin/reports/${report.data.id}/decision`, { method: 'POST', as: admin, body: { decision: 'blacklist' } })));
+  assert.equal(reportDecisions.filter((result) => result.status === 200).length, 1,
+    JSON.stringify(reportDecisions.map(({ status, data }) => ({ status, data }))));
+  assert.equal(reportDecisions.filter((result) => [404, 409].includes(result.status)).length, 1);
   assert.equal((await call(`/api/admin/reports/${report.data.id}/decision`, { method: 'POST', as: admin, body: { decision: 'blacklist' } })).status, 404);
 
   const blocked = await call('/api/offers', {
@@ -171,7 +175,11 @@ test('report, blacklist, appeal, lift and audit chain verification', async (t) =
   assert.equal((await call('/api/appeals', { method: 'POST', as: bad, body: { explanation: 'It was genuine.' } })).status, 200);
   const appeals = await call('/api/admin/appeals', { as: admin });
   assert.equal(appeals.data.appeals.length, 1);
-  assert.equal((await call(`/api/admin/appeals/${appeals.data.appeals[0].id}/decision`, { method: 'POST', as: admin, body: { decision: 'lift' } })).status, 200);
+  const appealPath = `/api/admin/appeals/${appeals.data.appeals[0].id}/decision`;
+  const appealDecisions = await Promise.all([1, 2].map(() =>
+    call(appealPath, { method: 'POST', as: admin, body: { decision: 'lift' } })));
+  assert.equal(appealDecisions.filter((result) => result.status === 200).length, 1);
+  assert.equal(appealDecisions.filter((result) => [404, 409].includes(result.status)).length, 1);
   assert.equal((await call('/api/my-appeal', { as: bad })).data.entry, null);
 
   const verify = await call('/api/admin/audit/verify', { as: admin });

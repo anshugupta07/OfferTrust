@@ -12,7 +12,7 @@ async function signedIn(result, message) {
   state.setupRequired = false;
   state.tab = HOME_TAB[result.user.role];
   say(message);
-  await state.render();
+  await state.render({ moveFocus: true });
 }
 
 const setupAdmin = async (fields) => signedIn(

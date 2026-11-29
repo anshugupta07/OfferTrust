@@ -18,8 +18,8 @@ async function listOffers(ctx, user) {
   return [];
 }
 
-function findDuplicate(ctx, offer) {
-  return ctx.sql.findDuplicate.get(
+function findDuplicate(sql, offer) {
+  return sql.findDuplicate.get(
     offer.fileHash, offer.fileHash, offer.candidate, offer.company.toLowerCase(), offer.role.toLowerCase());
 }
 
@@ -62,19 +62,20 @@ function registerOfferRoutes(router, ctx) {
     const document = parseDocument(body, !issuing);
     const fileHash = document ? ctx.digest(document.bytes) : '';
     const offer = validateOfferInput(body, user, fileHash);
-    const existing = await findDuplicate(ctx, offer);
-    if (existing) {
-      await ctx.transaction((tx) => tx.audit('DUPLICATE_BLOCKED', user.email, existing.id));
-      throw new HttpError(409, `Duplicate detected (matches offer ${existing.id}).`);
-    }
-
     const id = ctx.newId();
     const status = issuing ? Core.STATUS.VERIFIED : Core.STATUS.PENDING;
-    await ctx.transaction(async (tx) => {
+    const existing = await ctx.transaction(async (tx) => {
+      const duplicate = await findDuplicate(tx.sql, offer);
+      if (duplicate) {
+        await tx.audit('DUPLICATE_BLOCKED', user.email, duplicate.id);
+        return duplicate;
+      }
       await tx.sql.insertOffer.run(id, offer.candidate, offer.company, offer.role, offer.fixed, offer.variable,
         offer.expires, offer.fileHash, status, issuing ? user.email : '', ctx.clock());
       await tx.audit(issuing ? 'ISSUE' : 'UPLOAD', user.email, id);
+      return null;
     });
+    if (existing) throw new HttpError(409, `Duplicate detected (matches offer ${existing.id}).`);
     sendJson(res, 201, { id });
   });
 
@@ -91,7 +92,8 @@ function registerOfferRoutes(router, ctx) {
     const decision = validateChoice(body.decision, ['verify', 'reject'], 'Choose verify or reject.');
     const status = decision === 'verify' ? Core.STATUS.VERIFIED : Core.STATUS.REJECTED;
     await ctx.transaction(async (tx) => {
-      await tx.sql.setOfferStatus.run(status, offer.id);
+      const result = await tx.sql.setOfferStatus.run(status, offer.id);
+      if (!result.changes) throw new HttpError(409, 'This offer has already been reviewed.');
       await tx.audit(`OFFER_${status.toUpperCase().replace(/ /g, '_')}`, user.email, offer.id);
     });
     sendJson(res, 200, { ok: true });

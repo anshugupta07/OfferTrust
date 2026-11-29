@@ -7,10 +7,14 @@ const HOUR_MS = 60 * MINUTE_MS;
 module.exports = Object.freeze({
   IDLE_SESSION_MS: 30 * MINUTE_MS,
   ABSOLUTE_SESSION_MS: 12 * HOUR_MS,
+  /** Idle expiry is rewritten at most this often (capped at a tenth of the idle timeout). */
+  SESSION_TOUCH_INTERVAL_MS: MINUTE_MS,
   LOGIN_WINDOW_MS: 15 * MINUTE_MS,
   LOGIN_FAILURE_LIMIT: 5,
   REGISTRATION_LIMIT: 10,
   LOOKUP_LIMIT: 30,
+  /** Longest the public dashboard aggregates may be served from memory. */
+  STATS_CACHE_TTL_MS: 30 * 1000,
   API_WINDOW_MS: MINUTE_MS,
   API_REQUEST_LIMIT: 600,
   MAX_FILE_BYTES: 2 * 1024 * 1024,

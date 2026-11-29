@@ -73,6 +73,6 @@ export const act = (label, onClick, alternate = false, describedBy = '') => h('b
   'aria-label': describedBy ? `${label}: ${describedBy}` : null,
   onclick: (event) => withBusy(event.currentTarget, async () => {
     await onClick();
-    await state.render();
+    await state.render({ moveFocus: true });
   }),
 }, label);

@@ -5,6 +5,8 @@ const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const Core = require('../core.js');
 const { HttpError } = require('./errors');
 const config = require('./config');
+const { prepareAll } = require('./queries');
+const { asyncStatement } = require('./db-adapter');
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const newId = () => randomBytes(16).toString('hex');
@@ -37,6 +39,9 @@ const toCoreOffer = (row) => ({
  * Route modules receive this object and never touch cookies or SQL plumbing directly.
  */
 function createContext({ database, clock, idleSessionMs, absoluteSessionMs, secureCookies, appOrigin }) {
+  const touchIntervalMs = Math.min(config.SESSION_TOUCH_INTERVAL_MS, Math.floor(idleSessionMs / 10));
+  let dataVersion = 0; // bumped after every committed write; invalidates the stats cache
+  let statsCache = null;
   const localTransactionStorage = new AsyncLocalStorage();
   let localDatabaseQueue = Promise.resolve();
 
@@ -62,66 +67,8 @@ function createContext({ database, clock, idleSessionMs, absoluteSessionMs, secu
         all: (...args) => withLocalDatabaseLock(() => statement.all(...args)),
         run: (...args) => withLocalDatabaseLock(() => statement.run(...args)),
       };
-    } : (sql) => ({
-      async get(...args) {
-        const result = await executor.execute({ sql, args });
-        return result.rows[0];
-      },
-      async all(...args) {
-        const result = await executor.execute({ sql, args });
-        return result.rows;
-      },
-      async run(...args) {
-        const result = await executor.execute({ sql, args });
-        return { changes: result.rowsAffected, lastInsertRowid: result.lastInsertRowid };
-      },
-    });
-    return {
-      userById: prepare('SELECT * FROM users WHERE id = ?'),
-      userByEmail: prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE'),
-      adminCount: prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'"),
-      offerById: prepare('SELECT * FROM offers WHERE id = ?'),
-      lastAuditHash: prepare('SELECT hash FROM audit ORDER BY id DESC LIMIT 1'),
-      insertAudit: prepare('INSERT INTO audit (action, actor, ref, at, prev, hash) VALUES (?, ?, ?, ?, ?, ?)'),
-      sessionByHash: prepare('SELECT * FROM sessions WHERE token_hash = ?'),
-      deleteSession: prepare('DELETE FROM sessions WHERE token_hash = ?'),
-      deleteExpiredSessions: prepare('DELETE FROM sessions WHERE expires_at <= ? OR absolute_expires_at <= ?'),
-      insertSession: prepare(`INSERT INTO sessions
-        (token_hash, csrf_token, user_id, created_at, last_seen_at, expires_at, absolute_expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`),
-      touchSession: prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?'),
-      activeBlacklist: prepare("SELECT 1 AS found FROM blacklists WHERE email = ? COLLATE NOCASE AND state != 'Lifted'"),
-      insertUser: prepare(`INSERT INTO users (id, email, name, role, company, password_hash, verified, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
-      verifyUser: prepare('UPDATE users SET verified = 1 WHERE id = ?'),
-      unverifiedOrganizations: prepare("SELECT id, name, email, company FROM users WHERE role = 'hr' AND verified = 0 ORDER BY created_at"),
-      offersByCandidate: prepare('SELECT * FROM offers WHERE candidate_email = ? ORDER BY created_at DESC'),
-      pendingOffersByCompany: prepare("SELECT * FROM offers WHERE company = ? COLLATE NOCASE AND status = 'Pending Verification' ORDER BY created_at DESC"),
-      verifiedOffersByCandidate: prepare("SELECT * FROM offers WHERE candidate_email = ? COLLATE NOCASE AND status = 'Verified' ORDER BY created_at DESC"),
-      findDuplicate: prepare(`SELECT id FROM offers WHERE status != 'Rejected' AND
-        ((? != '' AND file_hash = ?) OR (lower(candidate_email) = ? AND lower(company) = ? AND lower(role) = ?)) LIMIT 1`),
-      insertOffer: prepare(`INSERT INTO offers
-        (id, candidate_email, company, role, fixed, variable, expires, file_hash, status, progress, consent, issued_by_email, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Offered', 0, ?, ?)`),
-      setOfferStatus: prepare('UPDATE offers SET status = ? WHERE id = ?'),
-      setOfferProgress: prepare('UPDATE offers SET progress = ? WHERE id = ?'),
-      setOfferConsent: prepare('UPDATE offers SET consent = ? WHERE id = ?'),
-      insertReport: prepare(`INSERT INTO reports (id, offer_id, subject_email, reason, reporter_email, state, created_at)
-        VALUES (?, ?, ?, ?, ?, 'Open', ?)`),
-      openReports: prepare("SELECT id, offer_id AS offerId, subject_email AS subject, reason FROM reports WHERE state = 'Open' ORDER BY created_at"),
-      openReportById: prepare("SELECT * FROM reports WHERE id = ? AND state = 'Open'"),
-      setReportState: prepare('UPDATE reports SET state = ? WHERE id = ?'),
-      upsertBlacklist: prepare(`INSERT INTO blacklists (id, email, reason, state, created_at) VALUES (?, ?, ?, 'Active', ?)
-        ON CONFLICT(email) DO UPDATE SET reason = excluded.reason, state = 'Active', appeal = ''`),
-      blacklistEntryFor: prepare("SELECT state, reason, appeal FROM blacklists WHERE email = ? COLLATE NOCASE AND state != 'Lifted'"),
-      activeBlacklistId: prepare("SELECT id FROM blacklists WHERE email = ? COLLATE NOCASE AND state = 'Active'"),
-      markAppealed: prepare("UPDATE blacklists SET appeal = ?, state = 'Appealed' WHERE id = ?"),
-      openAppeals: prepare("SELECT id, email, appeal, reason FROM blacklists WHERE state = 'Appealed' ORDER BY created_at"),
-      appealById: prepare("SELECT * FROM blacklists WHERE id = ? AND state = 'Appealed'"),
-      setBlacklistState: prepare('UPDATE blacklists SET state = ? WHERE id = ?'),
-      allAudit: prepare('SELECT action, actor, ref, at, prev, hash FROM audit ORDER BY id'),
-      verifiedOffers: prepare("SELECT company, role, fixed, variable, expires, status FROM offers WHERE status = 'Verified'"),
-    };
+    } : (sql) => asyncStatement(executor, sql);
+    return prepareAll(prepare);
   }
 
   const sql = prepareQueries(database);
@@ -143,6 +90,7 @@ function createContext({ database, clock, idleSessionMs, absoluteSessionMs, secu
         try {
           const result = await operation(context);
           database.exec('COMMIT');
+          dataVersion += 1;
           return result;
         } catch (error) {
           database.exec('ROLLBACK');
@@ -163,6 +111,7 @@ function createContext({ database, clock, idleSessionMs, absoluteSessionMs, secu
     try {
       const result = await operation(txContext);
       await dbTransaction.commit();
+      dataVersion += 1;
       return result;
     } catch (error) {
       await dbTransaction.rollback();
@@ -172,16 +121,7 @@ function createContext({ database, clock, idleSessionMs, absoluteSessionMs, secu
     }
   }
 
-  /** True when every audit entry links to the previous hash and hashes to its own payload. */
-  function auditChainIsValid(entries) {
-    let previous = Core.AUDIT_GENESIS;
-    for (const entry of entries) {
-      const expected = digest(Core.auditPayload(previous, entry.action, entry.actor, entry.ref, entry.at));
-      if (entry.prev !== previous || entry.hash !== expected) return false;
-      previous = entry.hash;
-    }
-    return true;
-  }
+  const auditChainIsValid = (entries) => Core.isChainValid(entries, digest);
 
   // ---- cookies and sessions -------------------------------------------------
 
@@ -212,21 +152,26 @@ function createContext({ database, clock, idleSessionMs, absoluteSessionMs, secu
     return { user: safeUser(user), csrfToken };
   }
 
-  /** Returns the live session (renewing its idle expiry) or null, clearing stale cookies. */
+  /**
+   * Returns the live session or null, clearing stale cookies. One joined query loads session and
+   * user together; the idle expiry is only rewritten when it is meaningfully stale, so a burst of
+   * requests costs one read instead of a read plus a write each.
+   */
   async function getSession(req, res) {
     const token = readSessionToken(req);
     if (!token) return null;
-    const session = await sql.sessionByHash.get(digest(token));
+    const row = await sql.sessionWithUser.get(digest(token));
     const now = clock();
-    const user = session && await sql.userById.get(session.user_id);
-    const live = session && user && session.expires_at > now && session.absolute_expires_at > now;
-    if (!live) {
-      if (session) await sql.deleteSession.run(session.token_hash);
+    if (!row || row.expires_at <= now || row.absolute_expires_at <= now) {
+      if (row) await sql.deleteSession.run(row.token_hash);
       clearCookie(res);
       return null;
     }
-    await sql.touchSession.run(now, Math.min(now + idleSessionMs, session.absolute_expires_at), session.token_hash);
-    return { ...session, user, safeUser: safeUser(user) };
+    if (now - row.last_seen_at >= touchIntervalMs) {
+      await sql.touchSession.run(now, Math.min(now + idleSessionMs, row.absolute_expires_at), row.token_hash);
+    }
+    const user = { id: row.user_id, email: row.email, name: row.name, role: row.role, company: row.company, verified: row.verified };
+    return { token_hash: row.token_hash, csrf_token: row.csrf_token, user, safeUser: safeUser(user) };
   }
 
   const destroySession = (session, querySet = sql) => querySet.deleteSession.run(session.token_hash);
@@ -276,7 +221,21 @@ function createContext({ database, clock, idleSessionMs, absoluteSessionMs, secu
   const hasActiveBlacklist = async (email) => Boolean(await sql.activeBlacklist.get(email));
   const readOffer = (id) => sql.offerById.get(id);
   const offerStatus = (row) => Core.effectiveStatus(toCoreOffer(row), clock());
-  const verifiedStats = async () => Core.stats((await sql.verifiedOffers.all()).map((row) => ({ ...row })), clock());
+  /**
+   * Aggregates over verified offers. Cached until a write commits here or the TTL passes
+   * (the TTL bounds staleness when several serverless instances share one database).
+   */
+  async function verifiedStats() {
+    const now = clock();
+    if (statsCache && statsCache.version === dataVersion && now - statsCache.at < config.STATS_CACHE_TTL_MS) {
+      return statsCache.value;
+    }
+    const version = dataVersion;
+    const aggregates = await sql.verifiedOfferStats.all(new Date(now).toISOString());
+    const value = Core.mergeStats(aggregates);
+    statsCache = { version, at: now, value };
+    return value;
+  }
 
   /** Project an offer row for a viewer, hiding compensation unless the rules allow it. */
   function safeOffer(row, viewer) {

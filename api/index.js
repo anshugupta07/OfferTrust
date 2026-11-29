@@ -12,7 +12,7 @@ module.exports = async function handler(req, res) {
         application = null;
         throw error;
       });
-    };
+    }
 
     const app = await application;
     const url = new URL(req.url, `https://${req.headers.host || 'localhost'}`);

@@ -4,42 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { Readable } = require('node:stream');
-const { createApplication } = require('./src/app-server.js');
-
-async function listen(app) {
-  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
-  return `http://127.0.0.1:${app.server.address().port}`;
-}
-
-function sessionCookie(response) {
-  const cookie = response.headers.get('set-cookie') || '';
-  const match = /offertrust_session=([a-f0-9]{64})/i.exec(cookie);
-  return match ? match[1] : '';
-}
-
-async function send(base, route, { method = 'GET', body, cookie, csrf, origin } = {}) {
-  const headers = {};
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (cookie) headers.Cookie = `offertrust_session=${cookie}`;
-  if (csrf) headers['X-CSRF-Token'] = csrf;
-  if (origin) headers.Origin = origin;
-  const response = await fetch(`${base}${route}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await response.text();
-  return { response, data: text ? JSON.parse(text) : {} };
-}
-
-async function createAdmin(base, token = 'setup-token-123') {
-  const result = await send(base, '/api/setup', {
-    method: 'POST',
-    body: { setupToken: token, name: 'Test Admin', email: 'admin@example.test', password: 'TestAdmin!Password2026' },
-  });
-  return { ...result, cookie: sessionCookie(result.response) };
-}
+const { createApplication, listen, sessionCookie, send, createAdmin } = require('./support.js');
 
 test('one-time setup token bootstraps admin and protected mutations require CSRF', async (t) => {
   const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
@@ -187,10 +152,12 @@ test('server validates file contents, role, and duplicate offers before storing'
   });
   assert.equal(invalidDate.response.status, 400);
 
-  const saved = await send(base, '/api/offers', {
+  const submissions = await Promise.all([1, 2].map(() => send(base, '/api/offers', {
     method: 'POST', body: validPayload, cookie: candidateCookie, csrf: candidateCsrf,
-  });
-  assert.equal(saved.response.status, 201);
+  })));
+  assert.equal(submissions.filter((result) => result.response.status === 201).length, 1);
+  assert.equal(submissions.filter((result) => result.response.status === 409).length, 1);
+  assert.equal(app.database.prepare('SELECT COUNT(*) AS count FROM offers').get().count, 1);
   assert.ok(app.database.prepare('SELECT file_hash FROM offers').get().file_hash);
 
   const duplicate = await send(base, '/api/offers', {
@@ -236,10 +203,11 @@ test('verified HR can only see compensation after candidate consent', async (t) 
     method: 'POST', body: {}, cookie: admin.cookie, csrf: admin.data.csrfToken,
   });
   assert.equal(verified.response.status, 200);
-  const decision = await send(base, `/api/offers/${offerResponse.data.id}/decision`, {
+  const decisions = await Promise.all([1, 2].map(() => send(base, `/api/offers/${offerResponse.data.id}/decision`, {
     method: 'POST', body: { decision: 'verify' }, cookie: hrCookie, csrf: hr.data.csrfToken,
-  });
-  assert.equal(decision.response.status, 200);
+  })));
+  assert.equal(decisions.filter((result) => result.response.status === 200).length, 1);
+  assert.equal(decisions.filter((result) => result.response.status === 409).length, 1);
 
   const lookupUrl = '/api/offers/lookup';
   const lookup = { method: 'POST', body: { email: 'candidate@example.test' }, cookie: hrCookie, csrf: hr.data.csrfToken };
@@ -318,97 +286,100 @@ test('SQLite records survive an application restart', async (t) => {
   await second.close();
 });
 
-test('Turso-compatible database executes API transactions and returns rows asynchronously', async (t) => {
-  const previous = {
-    url: process.env.TURSO_DATABASE_URL,
-    token: process.env.TURSO_AUTH_TOKEN,
-    dbPath: process.env.OFFERTRUST_DB,
-    adminSetupToken: process.env.ADMIN_SETUP_TOKEN,
-    vercel: process.env.VERCEL,
-  };
-  process.env.TURSO_DATABASE_URL = 'file::memory:';
-  process.env.TURSO_AUTH_TOKEN = 'local-test-token';
-  delete process.env.OFFERTRUST_DB;
-  delete process.env.VERCEL;
-
-  const app = createApplication({ secureCookies: false, bootstrapToken: 'setup-token-123' });
-  const base = await listen(app);
-  t.after(async () => {
-    await app.close();
-    if (previous.url === undefined) delete process.env.TURSO_DATABASE_URL;
-    else process.env.TURSO_DATABASE_URL = previous.url;
-    if (previous.token === undefined) delete process.env.TURSO_AUTH_TOKEN;
-    else process.env.TURSO_AUTH_TOKEN = previous.token;
-    if (previous.dbPath === undefined) delete process.env.OFFERTRUST_DB;
-    else process.env.OFFERTRUST_DB = previous.dbPath;
-    if (previous.vercel === undefined) delete process.env.VERCEL;
-    else process.env.VERCEL = previous.vercel;
+test('session reads are one query and the idle expiry is only rewritten when stale', async (t) => {
+  let now = Date.UTC(2026, 0, 1);
+  const app = createApplication({
+    dbPath: ':memory:', bootstrapToken: 'setup-token-123', clock: () => now,
+    idleSessionMs: 100000, absoluteSessionMs: 1000000,
   });
-
+  const base = await listen(app);
+  t.after(() => app.close());
   const created = await createAdmin(base);
-  assert.equal(created.response.status, 201);
-  assert.equal((await app.database.prepare('SELECT COUNT(*) AS count FROM users').get()).count, 1);
-  assert.equal((await app.database.prepare('SELECT COUNT(*) AS count FROM audit').get()).count, 1);
+  const expiry = () => app.database.prepare('SELECT expires_at FROM sessions').get().expires_at;
+  const initial = expiry();
+
+  now += 100; // well inside the touch interval: no write
+  assert.equal((await send(base, '/api/offers', { cookie: created.cookie })).response.status, 200);
+  assert.equal(expiry(), initial);
+
+  now += 20000; // past a tenth of the idle timeout: the idle expiry moves forward
+  assert.equal((await send(base, '/api/offers', { cookie: created.cookie })).response.status, 200);
+  assert.equal(expiry(), now + 100000);
 });
 
-test('Vercel Node handler serves real login setup through Turso', async () => {
-  const vercelHandler = require('./api/index.js');
-  const previous = {
-    vercel: process.env.VERCEL,
-    url: process.env.TURSO_DATABASE_URL,
-    token: process.env.TURSO_AUTH_TOKEN,
-    dbPath: process.env.OFFERTRUST_DB,
-    adminSetupToken: process.env.ADMIN_SETUP_TOKEN,
-    appOrigin: process.env.APP_ORIGIN,
-  };
-  process.env.VERCEL = '1';
-  process.env.TURSO_DATABASE_URL = 'file::memory:';
-  process.env.TURSO_AUTH_TOKEN = 'local-test-token';
-  process.env.ADMIN_SETUP_TOKEN = 'one-time-setup-token';
-  process.env.APP_ORIGIN = 'https://offer-trust.vercel.app';
-  delete process.env.OFFERTRUST_DB;
+test('static files are served with an ETag and revalidate with 304', async (t) => {
+  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const base = await listen(app);
+  t.after(() => app.close());
 
-  try {
-    const request = Readable.from([]);
-    request.method = 'GET';
-    request.url = '/api/index?__route=%2Fapi%2Fsession';
-    request.headers = { host: 'offer-trust.vercel.app' };
-    request.socket = { remoteAddress: '127.0.0.1', encrypted: true };
-    const response = {
-      headers: {},
-      headersSent: false,
-      statusCode: 200,
-      setHeader(name, value) {
-        this.headers[name] = value;
-      },
-      writeHead(status, headers = {}) {
-        this.statusCode = status;
-        Object.assign(this.headers, headers);
-        this.headersSent = true;
-      },
-      end(body) {
-        this.body = body === undefined ? '' : String(body);
-      },
-      destroy() {
-        this.body = '';
-      },
-    };
+  const first = await fetch(`${base}/styles.css`);
+  const etag = first.headers.get('etag');
+  assert.equal(first.status, 200);
+  assert.match(etag, /^W\/"[a-f0-9]+-[a-f0-9]+"$/);
+  assert.match(await first.text(), /:root/);
 
-    await vercelHandler(request, response);
-    assert.equal(response.statusCode, 200);
-    assert.equal(JSON.parse(response.body).setupRequired, true);
-  } finally {
-    if (previous.vercel === undefined) delete process.env.VERCEL;
-    else process.env.VERCEL = previous.vercel;
-    if (previous.url === undefined) delete process.env.TURSO_DATABASE_URL;
-    else process.env.TURSO_DATABASE_URL = previous.url;
-    if (previous.token === undefined) delete process.env.TURSO_AUTH_TOKEN;
-    else process.env.TURSO_AUTH_TOKEN = previous.token;
-    if (previous.dbPath === undefined) delete process.env.OFFERTRUST_DB;
-    else process.env.OFFERTRUST_DB = previous.dbPath;
-    if (previous.adminSetupToken === undefined) delete process.env.ADMIN_SETUP_TOKEN;
-    else process.env.ADMIN_SETUP_TOKEN = previous.adminSetupToken;
-    if (previous.appOrigin === undefined) delete process.env.APP_ORIGIN;
-    else process.env.APP_ORIGIN = previous.appOrigin;
-  }
+  const again = await fetch(`${base}/styles.css`, { headers: { 'If-None-Match': etag } });
+  assert.equal(again.status, 304);
+  assert.equal(await again.text(), '');
+
+  assert.equal((await fetch(`${base}/js`)).status, 404, 'directories are not served');
+  assert.equal((await fetch(`${base}/missing.css`)).status, 404);
+});
+
+test('static files are gzip-compressed on request and plain otherwise', async (t) => {
+  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123' });
+  const base = await listen(app);
+  t.after(() => app.close());
+  const { gunzipSync } = require('node:zlib');
+
+  const zipped = await fetch(`${base}/styles.css`, { headers: { 'Accept-Encoding': 'gzip' } });
+  const plain = await fetch(`${base}/styles.css`, { headers: { 'Accept-Encoding': 'identity' } });
+  assert.equal(plain.headers.get('content-encoding'), null);
+  const plainText = await plain.text();
+  const rawZipped = await new Promise((resolve, reject) => {
+    require('node:http').get(`${base}/styles.css`, { headers: { 'Accept-Encoding': 'gzip' } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ res, body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+  assert.equal(zipped.status, 200);
+  assert.equal(rawZipped.res.headers['content-encoding'], 'gzip');
+  assert.equal(rawZipped.res.headers.vary, 'Accept-Encoding');
+  assert.equal(gunzipSync(rawZipped.body).toString('utf8'), plainText);
+  assert.ok(rawZipped.body.length < plainText.length);
+});
+
+test('dashboard aggregates are cached until a write commits or the TTL passes', async (t) => {
+  let now = Date.UTC(2026, 0, 1);
+  const app = createApplication({ dbPath: ':memory:', bootstrapToken: 'setup-token-123', clock: () => now });
+  const base = await listen(app);
+  t.after(() => app.close());
+  await createAdmin(base);
+
+  const insertVerified = (id, role, fixed, company = 'acme', expires = '') => app.database.prepare(
+    `INSERT INTO offers (id, candidate_email, company, role, fixed, variable, expires, file_hash, status,
+      progress, consent, issued_by_email, created_at)
+     VALUES (?, 'c@x.com', ?, ?, ?, 0, ?, '', 'Verified', 'Offered', 0, 'hr@acme.com', 1)`)
+    .run(id, company, role, fixed, expires);
+  const stats = async () => (await send(base, '/api/dashboard')).data.stats;
+
+  insertVerified('a'.repeat(32), 'SDE', 100);
+  insertVerified('b'.repeat(32), 'sde', 200, ' ACME  ');
+  insertVerified('c'.repeat(32), 'SDE', 999, 'acme', '2025-12-31');
+  assert.deepEqual(await stats(), [{ company: 'acme', role: 'SDE', count: 2, min: 100, max: 200, avg: 150 }]);
+
+  insertVerified('d'.repeat(32), 'QA', 50); // written behind the app's back, so the cache still holds
+  assert.equal((await stats()).length, 1, 'served from cache');
+
+  const login = await send(base, '/api/login', {
+    method: 'POST', body: { email: 'admin@example.test', password: 'TestAdmin!Password2026' },
+  });
+  assert.equal(login.response.status, 200); // committed transaction bumps the data version
+  assert.equal((await stats()).length, 2, 'a committed write invalidates the cache');
+
+  insertVerified('e'.repeat(32), 'PM', 10);
+  assert.equal((await stats()).length, 2, 'cached again');
+  now += 31 * 1000;
+  assert.equal((await stats()).length, 3, 'recomputed once the TTL has passed');
 });

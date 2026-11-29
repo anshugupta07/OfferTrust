@@ -112,7 +112,7 @@ function createApplication(options = {}) {
 }
 
 async function startServer() {
-  const app = createApplication({ dbPath: process.env.OFFERTRUST_DB || (process.env.TURSO_DATABASE_URL ? undefined : DEFAULT_DB_PATH) });
+  const app = createApplication();
   await app.ready;
   const host = process.env.HOST || '127.0.0.1';
   const port = Number(process.env.PORT || 3000);

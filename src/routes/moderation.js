@@ -36,7 +36,8 @@ function registerModerationRoutes(router, ctx) {
     const entry = await ctx.sql.activeBlacklistId.get(session.user.email);
     if (!entry) throw new HttpError(409, 'There is no active blacklist to appeal.');
     await ctx.transaction(async (tx) => {
-      await tx.sql.markAppealed.run(explanation, entry.id);
+      const result = await tx.sql.markAppealed.run(explanation, entry.id);
+      if (!result.changes) throw new HttpError(409, 'This blacklist entry is no longer available to appeal.');
       await tx.audit('APPEAL', session.user.email, session.user.email);
     });
     sendJson(res, 200, { ok: true });
@@ -52,8 +53,8 @@ function registerModerationRoutes(router, ctx) {
     const organization = await ctx.sql.userById.get(id);
     if (!organization || organization.role !== 'hr') throw new HttpError(404, 'Organization not found.');
     await ctx.transaction(async (tx) => {
-      await tx.sql.verifyUser.run(organization.id);
-      await tx.audit('ORG_VERIFIED', session.user.email, organization.email);
+      const result = await tx.sql.verifyUser.run(organization.id);
+      if (result.changes) await tx.audit('ORG_VERIFIED', session.user.email, organization.email);
     });
     sendJson(res, 200, { ok: true });
   });
@@ -70,7 +71,8 @@ function registerModerationRoutes(router, ctx) {
     if (!report) throw new HttpError(404, 'Open report not found.');
     const blacklisting = decision === 'blacklist';
     await ctx.transaction(async (tx) => {
-      await tx.sql.setReportState.run(blacklisting ? 'Blacklisted' : 'Dismissed', report.id);
+      const result = await tx.sql.setReportState.run(blacklisting ? 'Blacklisted' : 'Dismissed', report.id);
+      if (!result.changes) throw new HttpError(409, 'This report has already been reviewed.');
       if (blacklisting) await tx.sql.upsertBlacklist.run(ctx.newId(), report.subject_email, report.reason, ctx.clock());
       await tx.audit(blacklisting ? 'BLACKLIST' : 'REPORT_DISMISSED', session.user.email, report.subject_email);
     });
@@ -89,7 +91,8 @@ function registerModerationRoutes(router, ctx) {
     if (!appeal) throw new HttpError(404, 'Appeal not found.');
     const lifting = decision === 'lift';
     await ctx.transaction(async (tx) => {
-      await tx.sql.setBlacklistState.run(lifting ? 'Lifted' : 'Active', appeal.id);
+      const result = await tx.sql.setBlacklistState.run(lifting ? 'Lifted' : 'Active', appeal.id);
+      if (!result.changes) throw new HttpError(409, 'This appeal has already been reviewed.');
       await tx.audit(lifting ? 'APPEAL_ACCEPTED' : 'APPEAL_REJECTED', session.user.email, appeal.email);
     });
     sendJson(res, 200, { ok: true });

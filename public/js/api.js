@@ -37,7 +37,7 @@ export async function request(url, options = {}) {
     state.csrfToken = null;
     state.setupRequired = false;
     say('Your session expired. Sign in again to continue.', true);
-    await state.render();
+    await state.render({ moveFocus: true });
   }
   if (!response.ok) throw new Error(responseErrorMessage(data));
   return data;

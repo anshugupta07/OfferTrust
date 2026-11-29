@@ -5,6 +5,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { createClient } = require('@libsql/client');
 const { MAX_PAY } = require('./config');
+const { asyncStatement } = require('./db-adapter');
 
 const LOCAL_PRAGMAS = `
   PRAGMA foreign_keys = ON;
@@ -45,6 +46,8 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS offers_candidate_idx ON offers(candidate_email);
   CREATE INDEX IF NOT EXISTS offers_company_status_idx ON offers(company, status);
   CREATE INDEX IF NOT EXISTS offers_file_hash_idx ON offers(file_hash);
+  CREATE INDEX IF NOT EXISTS offers_verified_stats_idx
+    ON offers(company, role, expires, fixed, variable) WHERE status = 'Verified';
 
   CREATE TABLE IF NOT EXISTS reports (
     id TEXT PRIMARY KEY,
@@ -95,20 +98,7 @@ function openTursoDatabase(url, authToken) {
     throw error;
   }
   const client = createClient({ url, authToken });
-  const prepare = (sql) => ({
-    async get(...args) {
-      const result = await client.execute({ sql, args });
-      return result.rows[0];
-    },
-    async all(...args) {
-      const result = await client.execute({ sql, args });
-      return result.rows;
-    },
-    async run(...args) {
-      const result = await client.execute({ sql, args });
-      return { changes: result.rowsAffected, lastInsertRowid: result.lastInsertRowid };
-    },
-  });
+  const prepare = (sql) => asyncStatement(client, sql);
   return {
     prepare,
     exec: (sql) => client.executeMultiple(sql),

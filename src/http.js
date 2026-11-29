@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { HttpError } = require('./errors');
 const { MAX_REQUEST_BYTES } = require('./config');
 const { isRecord } = require('./validators');
@@ -82,23 +83,48 @@ function resolveStaticPath(pathname) {
   return absolute;
 }
 
+/** Static files rarely change: keep their bytes in memory and revalidate by mtime + size. */
+const staticCache = new Map();
+
+async function loadStatic(file) {
+  let stats;
+  try {
+    stats = await fs.promises.stat(file);
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw new HttpError(404, 'Page not found.');
+    throw error;
+  }
+  if (!stats.isFile()) throw new HttpError(404, 'Page not found.');
+  const etag = `W/"${stats.size.toString(16)}-${Math.floor(stats.mtimeMs).toString(16)}"`;
+  const cached = staticCache.get(file);
+  if (cached && cached.etag === etag) return cached;
+  const content = await fs.promises.readFile(file);
+  const entry = { etag, content, gzip: zlib.gzipSync(content) };
+  staticCache.set(file, entry);
+  return entry;
+}
+
+const acceptsGzip = (req) => /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+
 async function serveStatic(req, res, pathname) {
   if (!['GET', 'HEAD'].includes(req.method)) throw new HttpError(405, 'Method not allowed.');
   const file = resolveStaticPath(pathname);
   if (!file) throw new HttpError(404, 'Page not found.');
-  let content;
-  try {
-    content = await fs.promises.readFile(file);
-  } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'EISDIR') throw new HttpError(404, 'Page not found.');
-    throw error;
+  const { etag, content, gzip } = await loadStatic(file);
+  const headers = { ETag: etag, 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' };
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
   }
+  const body = acceptsGzip(req) ? gzip : content;
   res.writeHead(200, {
+    ...headers,
     'Content-Type': MIME_TYPES[path.extname(file)],
-    'Content-Length': content.length,
-    'Cache-Control': 'no-cache',
+    'Content-Length': body.length,
+    ...(body === gzip ? { 'Content-Encoding': 'gzip' } : {}),
   });
-  res.end(req.method === 'HEAD' ? undefined : content);
+  res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 module.exports = { setSecurityHeaders, sendJson, sendError, readJson, serveStatic, resolveStaticPath };

@@ -17,7 +17,6 @@ module.exports = [
       'no-shadow': 'error',
       'no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       'no-throw-literal': 'error',
-      'no-return-await': 'error',
       'max-lines': ['warn', { max: 400, skipBlankLines: true, skipComments: true }],
       complexity: ['warn', 15],
     },

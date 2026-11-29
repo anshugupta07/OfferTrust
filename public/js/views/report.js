@@ -20,7 +20,7 @@ export async function reportView() {
     ], async (fields) => {
       await post('/api/appeals', fields);
       say('Appeal submitted.');
-      await state.render();
+      await state.render({ moveFocus: true });
     }, 'Submit appeal'));
   } else if (entry && entry.state === 'Appealed') {
     parts.push(section('Appeal under review', h('p', {}, 'Your appeal has been sent to an administrator.')));

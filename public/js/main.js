@@ -26,7 +26,7 @@ async function signOut() {
     state.csrfToken = null;
     state.tab = 'dashboard';
     say('Signed out.');
-    await render();
+    await render({ moveFocus: true });
   } catch (error) {
     say(errorMessage(error), true);
   }
@@ -47,7 +47,7 @@ function renderNav(nav, tabs) {
 
 /** Give screen-reader and keyboard users a landmark to land on after the view changes. */
 function focusHeading(view) {
-  const heading = view.querySelector('h2');
+  const heading = view.querySelector('h1, h2');
   if (!heading) return;
   heading.setAttribute('tabindex', '-1');
   heading.focus({ preventScroll: false });
@@ -66,6 +66,7 @@ async function render({ moveFocus = false } = {}) {
     if (!state.me) {
       document.title = TITLE;
       view.append(...authView());
+      if (moveFocus) focusHeading(view);
       return;
     }
     const tabs = tabsFor(state.me.role);
@@ -80,7 +81,7 @@ async function render({ moveFocus = false } = {}) {
       view.append(h('section', { class: 'error-panel', 'aria-label': 'Could not load this page' },
         h('h2', {}, 'Could not load this page'),
         h('p', {}, 'Try again. If the problem continues, check the server logs.'),
-        h('button', { type: 'button', class: 'alt', onclick: () => render() }, 'Reload this view')));
+        h('button', { type: 'button', class: 'alt', onclick: () => render({ moveFocus: true }) }, 'Reload this view')));
     }
     if (moveFocus) focusHeading(view);
   } finally {
@@ -95,8 +96,9 @@ async function init() {
     state.me = session.user;
     state.csrfToken = session.csrfToken;
     state.setupRequired = session.setupRequired;
-  } catch {
+  } catch (error) {
     state.setupRequired = false;
+    say(errorMessage(error), true);
   }
   await render();
 }

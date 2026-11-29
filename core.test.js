@@ -61,6 +61,12 @@ test('stats aggregates verified offers only', () => {
   const rows = C.stats([offer(), offer({ id: 'b', fixed: 2000, variable: 0 }), offer({ id: 'c', status: 'Rejected' })]);
   assert.deepEqual(rows, [{ company: 'Acme', role: 'SDE', count: 2, min: 1200, max: 2000, avg: 1600 }]);
 });
+test('mergeStats combines database groups with normalized company and role names', () => {
+  assert.deepEqual(C.mergeStats([
+    { company: 'Acme', role: 'SDE', count: 2, total: 3200, min: 1200, max: 2000 },
+    { company: ' acme ', role: 'sde', count: 1, total: 800, min: 800, max: 800 },
+  ]), [{ company: 'Acme', role: 'SDE', count: 3, min: 800, max: 2000, avg: 1333 }]);
+});
 test('offer insights compare ctc and flag high variable pay', () => {
   const result = C.offerInsights(
     offer({ fixed: 800, variable: 400, expires: '2026-12-10' }),
@@ -75,4 +81,20 @@ test('offer insights compare ctc and flag high variable pay', () => {
 test('blacklist honours lifted state', () => {
   assert.equal(C.isBlacklisted([{ email: 'a', state: 'Active' }], 'a'), true);
   assert.equal(C.isBlacklisted([{ email: 'a', state: 'Lifted' }], 'a'), false);
+});
+
+test('isChainValid accepts an intact chain and detects tampering with any injected hasher', () => {
+  const { createHash } = require('node:crypto');
+  const hash = (value) => createHash('sha256').update(value).digest('hex');
+  const entries = [];
+  let prev = C.AUDIT_GENESIS;
+  for (const [action, ref] of [['A', '1'], ['B', '2']]) {
+    const at = '2026-01-01T00:00:00.000Z';
+    const entry = { action, actor: 'x', ref, at, prev, hash: hash(C.auditPayload(prev, action, 'x', ref, at)) };
+    entries.push(entry);
+    prev = entry.hash;
+  }
+  assert.equal(C.isChainValid(entries, hash), true);
+  assert.equal(C.isChainValid([entries[0], { ...entries[1], ref: 'tampered' }], hash), false);
+  assert.equal(C.isChainValid([], hash), true);
 });

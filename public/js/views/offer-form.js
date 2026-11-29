@@ -31,7 +31,7 @@ async function submitOffer(fields, formElement, issuing) {
   });
   formElement.reset();
   say(issuing ? 'Offer issued.' : 'Offer submitted for verification.');
-  await state.render();
+  await state.render({ moveFocus: true });
 }
 
 const payFields = (suffix) => [

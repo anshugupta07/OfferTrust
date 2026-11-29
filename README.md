@@ -17,7 +17,7 @@ SQLite is stored at `data/offertrust.sqlite`. Set `OFFERTRUST_DB` to choose anot
 ## Sessions and security controls
 
 - Session IDs are cryptographically random and only their SHA-256 digests are stored in SQLite. The browser receives the session in an `HttpOnly`, `SameSite=Lax` cookie.
-- Sessions expire after 30 minutes without an authenticated request and have a 12-hour absolute lifetime. Activity renews the idle expiry but cannot extend the absolute expiry.
+- Sessions expire after 30 minutes without an authenticated request and have a 12-hour absolute lifetime. Activity renews the idle expiry (written at most once a minute, so a burst of requests is one read, not a read plus a write each) but cannot extend the absolute expiry.
 - State-changing authenticated requests require a session-bound CSRF token. Passwords use salted PBKDF2-SHA-256 (600,000 iterations), with constant-time verification.
 - Login failures are rate-limited per client IP; registration, candidate lookups and overall API traffic have their own limits. Cross-site requests are rejected via `Origin` and `Sec-Fetch-Site`. Requests have a size limit; roles, email, password, compensation, dates, and state transitions are validated by the server.
 - Offer files are sent to the server for signature validation and SHA-256 fingerprinting, then discarded. Only the fingerprint is stored.
@@ -39,6 +39,8 @@ core.js                Pure business rules (validation, duplicates, visibility, 
 src/
   config.js            Every limit and timeout in one place
   schema.js            SQLite schema and hardened pragmas
+  queries.js           Every SQL statement, in one reviewable table
+  db-adapter.js        Gives libSQL/Turso the same get/all/run interface as node:sqlite
   context.js           Sessions, audit log, request guards (authorize), prepared statements
   router.js            Small route table (exact paths and RegExp captures)
   validators.js        Input validation shared by all routes
@@ -47,7 +49,7 @@ src/
   http.js              Security headers, JSON body reader, safe static file server
   routes/              auth.js, offers.js, moderation.js
 public/                index.html, styles.css and ES modules in js/ (views/ per role)
-*.test.js              Unit, HTTP and end-to-end workflow tests
+*.test.js              Unit, HTTP, Turso and end-to-end workflow tests (support.js holds shared helpers)
 ```
 
 ## Quality checks
@@ -56,6 +58,14 @@ public/                index.html, styles.css and ES modules in js/ (views/ per 
 - `npm run test:coverage` prints coverage per file.
 - `npm run lint` runs ESLint (install dev tools first with `npm install`); `npm run check` runs both.
 - GitHub Actions runs `npm run check` on every push (`.github/workflows/ci.yml`).
+
+## Performance
+
+- Each authenticated request loads the session and its user in a single joined query.
+- Static files are cached in memory, pre-compressed with gzip, and revalidated with `ETag` / `304 Not Modified`.
+- Public dashboard aggregates are cached until a write commits or 30 seconds pass (`STATS_CACHE_TTL_MS`), which also bounds staleness across serverless instances.
+- Verified-offer dashboard statistics are aggregated in SQL and use a partial covering index to avoid scanning pending and rejected offers.
+- All SQL lives in `src/queries.js` and is prepared once per connection.
 
 ## Accessibility
 

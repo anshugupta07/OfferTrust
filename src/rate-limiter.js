@@ -10,10 +10,16 @@ function createRateLimiter({ clock, max, windowMs }) {
   const buckets = new Map();
 
   function prune(now) {
-    if (buckets.size <= MAX_TRACKED_CLIENTS) return;
     for (const [key, bucket] of buckets) {
       if (bucket.resetAt <= now) buckets.delete(key);
+      if (buckets.size < MAX_TRACKED_CLIENTS) break;
     }
+  }
+
+  function canTrackNewKey(now) {
+    // Keep active limits intact; callers for new keys fail closed while capacity is full.
+    if (buckets.size >= MAX_TRACKED_CLIENTS) prune(now);
+    return buckets.size < MAX_TRACKED_CLIENTS;
   }
 
   function activeBucket(key, now) {
@@ -26,17 +32,18 @@ function createRateLimiter({ clock, max, windowMs }) {
   return {
     /** True while the key still has attempts left in the current window (does not consume one). */
     isAllowed(key) {
-      const bucket = activeBucket(key, clock());
-      return !bucket || bucket.count < max;
+      const now = clock();
+      const bucket = activeBucket(key, now);
+      return bucket ? bucket.count < max : canTrackNewKey(now);
     },
     /** Consume one attempt. Returns false when the limit was already reached. */
     take(key) {
       const now = clock();
       const bucket = activeBucket(key, now);
       if (bucket && bucket.count >= max) return false;
+      if (!bucket && !canTrackNewKey(now)) return false;
       if (bucket) bucket.count += 1;
       else buckets.set(key, { count: 1, resetAt: now + windowMs });
-      prune(now);
       return true;
     },
     /** Record a failed attempt without checking the limit first. */
@@ -44,8 +51,7 @@ function createRateLimiter({ clock, max, windowMs }) {
       const now = clock();
       const bucket = activeBucket(key, now);
       if (bucket) bucket.count += 1;
-      else buckets.set(key, { count: 1, resetAt: now + windowMs });
-      prune(now);
+      else if (canTrackNewKey(now)) buckets.set(key, { count: 1, resetAt: now + windowMs });
     },
     reset(key) {
       buckets.delete(key);
