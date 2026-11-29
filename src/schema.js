@@ -1,5 +1,6 @@
 'use strict';
 
+const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
@@ -109,14 +110,18 @@ function openTursoDatabase(url, authToken) {
 }
 
 /** Open a local SQLite database or the configured remote Turso database. */
-function openDatabase(dbPath) {
+function openDatabase(requestedPath) {
+  let dbPath = requestedPath;
   if (!dbPath && process.env.TURSO_DATABASE_URL) {
     return openTursoDatabase(process.env.TURSO_DATABASE_URL, process.env.TURSO_AUTH_TOKEN);
   }
   if (!dbPath && process.env.VERCEL) {
-    const error = new Error('TURSO_DATABASE_URL and TURSO_AUTH_TOKEN must be configured on Vercel.');
-    error.code = 'OFFERTRUST_DEPLOYMENT_CONFIG';
-    throw error;
+    // Demo fallback: Turso is not configured, so use Vercel's temporary /tmp storage.
+    // Data here is NOT persistent and is lost on cold starts/redeploys.
+    globalThis.console.warn(
+      'OfferTrust: TURSO_DATABASE_URL/TURSO_AUTH_TOKEN not set; using temporary /tmp storage (demo mode, data will not persist).',
+    );
+    dbPath = path.join(os.tmpdir(), 'offertrust.sqlite');
   }
   const localPath = dbPath || path.join(__dirname, '..', 'data', 'offertrust.sqlite');
   if (localPath !== ':memory:') fs.mkdirSync(path.dirname(localPath), { recursive: true });

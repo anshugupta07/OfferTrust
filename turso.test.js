@@ -98,3 +98,29 @@ test('Vercel Node handler serves real login setup through Turso', async () => {
     else process.env.APP_ORIGIN = previous.appOrigin;
   }
 });
+
+test('Vercel without Turso falls back to temporary demo storage instead of failing', async () => {
+  const { openDatabase } = require('./src/schema.js');
+  const previous = {
+    vercel: process.env.VERCEL,
+    url: process.env.TURSO_DATABASE_URL,
+    token: process.env.TURSO_AUTH_TOKEN,
+  };
+  process.env.VERCEL = '1';
+  delete process.env.TURSO_DATABASE_URL;
+  delete process.env.TURSO_AUTH_TOKEN;
+  const warn = globalThis.console.warn;
+  globalThis.console.warn = () => {};
+  let database;
+  try {
+    database = openDatabase();
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM users').get().count, 0);
+  } finally {
+    globalThis.console.warn = warn;
+    if (database) database.close();
+    if (previous.vercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = previous.vercel;
+    if (previous.url !== undefined) process.env.TURSO_DATABASE_URL = previous.url;
+    if (previous.token !== undefined) process.env.TURSO_AUTH_TOKEN = previous.token;
+  }
+});

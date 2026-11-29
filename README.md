@@ -88,4 +88,6 @@ Vercel serves the UI from `public/` and routes `/api/*` to a Node.js function. T
 3. In the Vercel project's Production environment variables, set `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and a strong, one-time `ADMIN_SETUP_TOKEN`. Redeploy after setting them. Do not put secrets in source control.
 4. Open the Vercel URL and complete administrator setup using `ADMIN_SETUP_TOKEN`. Remove that variable after setup and redeploy; the Turso URL and token must remain configured.
 
-If the site shows a database configuration error, verify the Turso URL and token in Vercel's Production environment.
+If `TURSO_DATABASE_URL` is not set, the Vercel deployment starts in **demo mode** using temporary `/tmp` SQLite storage instead of showing an error. Demo-mode data is not persistent: it is lost on cold starts and redeploys, and separate serverless instances do not share it. If you do not set `ADMIN_SETUP_TOKEN`, a one-time setup token is written to the Vercel function logs. Configure Turso before storing anything you need to keep.
+
+If the site shows a database connection error, verify the Turso URL and token in Vercel's Production environment.

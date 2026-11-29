@@ -44,6 +44,12 @@ function createApplication(options = {}) {
   if (!database.ready && database.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'").get().count > 0) {
     bootstrap.token = null;
   }
+  const demoMode = Boolean(process.env.VERCEL) && !process.env.TURSO_DATABASE_URL &&
+    !options.dbPath && !process.env.OFFERTRUST_DB;
+  if (demoMode && bootstrap.token && !process.env.ADMIN_SETUP_TOKEN && !options.bootstrapToken) {
+    // No way to show the console on Vercel, so surface the one-time token in the function logs.
+    console.warn(`OfferTrust demo-mode administrator setup token: ${bootstrap.token}`);
+  }
   const ready = database.ready
     ? database.ready.then(async () => {
       if (await ctx.adminExists()) bootstrap.token = null;
